@@ -1009,6 +1009,7 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
   };
 
   // v1.7: tự kiểm tra chuẩn 3-2-1 từ verify-ledger.json để hiển thị huy hiệu "An toàn để format thẻ"
+  const [formatSafeStatus, setFormatSafeStatus] = useState<{ safe: boolean; missing: string[] } | null>(null);
   useEffect(() => {
     const api = window.frameBackup;
     if (!api || !drive1View || isDemoPath(drive1View)) {
@@ -1025,7 +1026,7 @@ export function CardWorkspace({ tab, active, tabCount, shared, progress, initial
       setFormatSafeStatus({ safe: missing.length === 0, missing });
     }).catch(() => {});
     return () => { cancelled = true; };
-  }, [drive1View, busy]);
+  }, [drive1View, isRunning, waitingSlot]);
 
   const handleToggleAutoUploadAfterD1 = () => {
     if (!autoUploadAfterD1Ref.current) {

@@ -1,4 +1,4 @@
-import { Eye, Square, Terminal } from 'lucide-react';
+import { Eye, Pause, Square, Terminal } from 'lucide-react';
 import { useProgress, type ProgressStore } from '../lib/progressStore';
 import type { CopyProgressEvent, DriveUploadProgressEvent, PackageProgressEvent } from '../types/framebackup';
 
