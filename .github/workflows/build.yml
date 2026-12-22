@@ -43,7 +43,7 @@ jobs:
     secrets: inherit
     with:
       os_label: macOS Apple Silicon (.dmg)
-      runner: macos-15-intel
+      runner: macos-latest
       build_cmd: npm run dist:mac
       artifact_name: TAHY-Media-macOS-arm64
       artifact_path: release/*.dmg
