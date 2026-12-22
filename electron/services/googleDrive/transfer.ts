@@ -656,7 +656,7 @@ export async function downloadDriveToLocal(
       error: msg,
     };
   } finally {
-    job.done();
+    transferJob.release(req.jobId, job);
   }
 }
 
@@ -991,6 +991,6 @@ export async function copyDriveToDrive(
       error: msg,
     };
   } finally {
-    job.done();
+    transferJob.release(req.jobId, job);
   }
 }
