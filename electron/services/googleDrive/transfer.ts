@@ -87,10 +87,10 @@ async function withRetry<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise
     try {
       return await fn();
     } catch (err) {
-      if (signal?.aborted || isCancelledMessage(err)) throw cancelledError();
+      if (signal?.aborted || isCancelledMessage(errorMessage(err))) throw cancelledError();
       if (attempt >= MAX_RETRIES || !isRetryableStatus(err)) throw err;
       const waitMs = Math.min(20_000, 1200 * Math.pow(2, attempt - 1) + Math.floor(Math.random() * 400));
-      await sleep(waitMs, signal);
+      if (signal) await sleep(waitMs, signal); else await new Promise((r) => setTimeout(r, waitMs));
     }
   }
 }
@@ -388,7 +388,7 @@ export async function downloadDriveToLocal(
     };
   }
 
-  const job = transferJob.start(req.jobId);
+  const job = transferJob.begin(req.jobId);
   const { signal } = job;
   const throttle = createThrottle(150);
 
@@ -501,7 +501,7 @@ export async function downloadDriveToLocal(
             bytesDone += file.sizeBytes;
             continue;
           }
-          const localMd5 = await hashFileMd5(finalPath);
+          const localMd5 = await hashFileMd5(finalPath, signal);
           if (localMd5.toLowerCase() === file.md5.toLowerCase()) {
             filesDone++;
             skippedFiles++;
@@ -596,7 +596,7 @@ export async function downloadDriveToLocal(
         await fsp.rename(partPath, finalPath);
         filesDone++;
       } catch (err) {
-        if (signal.aborted || isCancelledMessage(err)) throw cancelledError();
+        if (signal.aborted || isCancelledMessage(errorMessage(err))) throw cancelledError();
         bytesDone = Math.max(0, bytesDone - fileBytesThisAttempt);
         failedFiles++;
         errors.push(`${file.name}: ${errorMessage(err)}`);
@@ -631,7 +631,7 @@ export async function downloadDriveToLocal(
       error: errors[0],
     };
   } catch (err) {
-    const cancelled = signal.aborted || isCancelledMessage(err);
+    const cancelled = signal.aborted || isCancelledMessage(errorMessage(err));
     const msg = cancelled ? 'Đã hủy tải xuống.' : errorMessage(err);
     emit({
       status: cancelled ? 'cancelled' : 'error',
@@ -727,7 +727,7 @@ export async function copyDriveToDrive(
     };
   }
 
-  const job = transferJob.start(req.jobId);
+  const job = transferJob.begin(req.jobId);
   const { signal } = job;
   const throttle = createThrottle(150);
 
@@ -848,7 +848,7 @@ export async function copyDriveToDrive(
             copied = true;
           }
         } catch (copyErr) {
-          if (signal.aborted || isCancelledMessage(copyErr)) throw cancelledError();
+          if (signal.aborted || isCancelledMessage(errorMessage(copyErr))) throw cancelledError();
           // Nếu khác tài khoản và lỗi quyền → fallback sang RAM stream pipe (0 byte ghi xuống ổ cứng)
           if (req.sourceAccountId === req.destAccountId || !isPermissionError(copyErr)) {
             throw copyErr;
@@ -929,7 +929,7 @@ export async function copyDriveToDrive(
           }
         }
       } catch (err) {
-        if (signal.aborted || isCancelledMessage(err)) throw cancelledError();
+        if (signal.aborted || isCancelledMessage(errorMessage(err))) throw cancelledError();
         failedFiles++;
         errors.push(`${file.name}: ${errorMessage(err)}`);
       }
@@ -966,7 +966,7 @@ export async function copyDriveToDrive(
       error: errors[0],
     };
   } catch (err) {
-    const cancelled = signal.aborted || isCancelledMessage(err);
+    const cancelled = signal.aborted || isCancelledMessage(errorMessage(err));
     const msg = cancelled ? 'Đã hủy sao lưu Drive → Drive.' : errorMessage(err);
     emit({
       status: cancelled ? 'cancelled' : 'error',
