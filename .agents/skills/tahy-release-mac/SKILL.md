@@ -39,3 +39,13 @@ Keep version string synchronized across:
 - `electron/services/cloudWorkerScript.ts` (header, `/health`, footer)
 - `electron/services/clientGalleryTemplate.ts` (if hardcoded)
 - `electron/services/remoteAdminMobileHtml.ts`
+
+## 4. Notion Release Sync (After Every New Build / Packaging)
+Sau mỗi lần đóng gói bản mới thành công, tự động đồng bộ lên trang Notion **TAHY MEDIA — App Hub** (`https://app.notion.com/p/44619e0b3bdf809ab939f51e141e41e4`):
+1. **Thêm 1 dòng mới vào bảng `Nhật Ký Phiên Bản`** (`collection://44619e0b-3bdf-80e3-9b5a-000bfe93c1a6`) với các cột:
+   - `Version`: phiên bản mới (ví dụ `v2.5.30`)
+   - `Ngày`: ngày phát hành
+   - `Git Tag`: tên Git tag tương ứng
+   - `Thay đổi chính`: tóm tắt các điểm sửa/tính năng mới
+   - `Trạng thái`: trạng thái bản phát hành
+2. **Cập nhật bảng `Bảng Theo Dõi Lỗi & Ý Tưởng`** (`collection://44619e0b-3bdf-8076-b4c9-000b39c60e85`): chuyển cột `Trạng thái` của các thẻ lỗi / tính năng đã sửa trong bản này sang `✅ Đã xong`.

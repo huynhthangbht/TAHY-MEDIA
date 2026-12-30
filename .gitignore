@@ -23,8 +23,12 @@ tsconfig.tsbuildinfo
 .env.local
 .env.*.local
 credentials.json
+*credentials*.json
+*secret*.json
 token.json
 *.token*
+*.pem
+*.key
 google-oauth.json
 google-oauth-token*.json
 build/google-oauth-client.json
