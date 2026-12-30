@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, LayoutGrid, ListTree, List, Loader2, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, LayoutGrid, Loader2, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ContextMenuItem } from '../layout/ContextMenu';
 import { useExplorerList, type ListCommand } from '../../hooks/useExplorerList';
@@ -13,6 +13,25 @@ import type { RowSelection } from '../../hooks/useRowSelection';
 import { writeDragPaths, type DragType } from '../../lib/dragData';
 import { formatBytes, formatShortDate, type FileEntry } from '../../types/framebackup';
 import { FileIcon } from '../FileIcon';
+
+export interface StarColorFilter {
+  /** null = tất cả, 0 = chưa chấm (0★), 1..5 = số sao. */
+  rating: number | null;
+  mode: 'gte' | 'eq';
+  label: string; // '' | 'Red' | 'Yellow' | 'Green' | 'Blue' | 'Purple'
+  hidePairedJpg: boolean;
+}
+
+export type TypeFilterValue = 'all' | 'folder' | 'raw' | 'photo' | 'video' | 'other';
+export type MinSizeFilterValue = 0 | 52_428_800 | 209_715_200 | 1_073_741_824 | 5_368_709_120;
+
+const LABEL_DOTS: Array<{ id: string; name: string; cls: string }> = [
+  { id: 'Red', name: 'Đỏ', cls: 'bg-red-500' },
+  { id: 'Yellow', name: 'Vàng', cls: 'bg-yellow-400' },
+  { id: 'Green', name: 'Xanh lá', cls: 'bg-emerald-400' },
+  { id: 'Blue', name: 'Xanh dương', cls: 'bg-sky-400' },
+  { id: 'Purple', name: 'Tím', cls: 'bg-purple-400' },
+];
 
 export const ROW_H = 26;
 const HEADER_H = 26;
@@ -78,6 +97,24 @@ interface FilePaneViewProps {
   /** Lọc theo máy quay. */
   cameraFilter?: string;
   onCameraFilterChange?: (model: string) => void;
+  /** v1.2.0: ref ô tìm kiếm (để Cmd/Ctrl+K nhảy nhanh vào Ổ 1), danh sách đã upload Drive & có file XMP đi kèm. */
+  searchInputRef?: React.RefObject<HTMLInputElement>;
+  uploadedPaths?: Set<string>;
+  xmpStems?: Set<string>;
+  /** v1.2.0: callback báo mục đang focus khi người dùng nhấn phím Space (Quick Look). */
+  onQuickLook?: (entry: FileEntry) => void;
+  /** v1.2.1: cho phép component cha (vd. Lọc mã khách) đặt sẵn danh sách file đang tích chọn. */
+  externalSelected?: Set<string> | null;
+  onExternalSelectedApplied?: () => void;
+  /** v1.3.0 + v1.4.3: Lọc đầy đủ Sao (0–5★), Màu Lightroom, Ẩn JPG trùng RAW, Loại & Dung lượng. */
+  starColorFilter?: StarColorFilter;
+  onStarColorFilterChange?: (next: StarColorFilter) => void;
+  typeFilter?: TypeFilterValue;
+  onTypeFilterChange?: (next: TypeFilterValue) => void;
+  minSizeFilter?: MinSizeFilterValue;
+  onMinSizeFilterChange?: (next: MinSizeFilterValue) => void;
+  pairedJpgStems?: Set<string>;
+  onQuickUploadOne?: (entry: FileEntry) => void;
 }
 
 /**
@@ -95,7 +132,21 @@ export function FilePaneView(props: FilePaneViewProps) {
   const [scrollTop, setScrollTop] = useState(0);
   const [viewH, setViewH] = useState(600);
   const [viewW, setViewW] = useState(400);
+  const [starPopOpen, setStarPopOpen] = useState(false);
+  const [typePopOpen, setTypePopOpen] = useState(false);
+  const starPopRef = useRef<HTMLDivElement>(null);
+  const typePopRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef(0);
+
+  useEffect(() => {
+    if (!starPopOpen && !typePopOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (starPopOpen && starPopRef.current && !starPopRef.current.contains(e.target as Node)) setStarPopOpen(false);
+      if (typePopOpen && typePopRef.current && !typePopRef.current.contains(e.target as Node)) setTypePopOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [starPopOpen, typePopOpen]);
 
   const geo = gridGeometry(layout, view.iconSize, viewW);
   const cellH = isGrid ? geo.cellH : rowH;
@@ -161,6 +212,21 @@ export function FilePaneView(props: FilePaneViewProps) {
     cameraCache.current = { list: Array.from(counts.entries()).sort((a, b) => b[1] - a[1]), pending };
     return cameraCache.current;
   }, [visibleItems, mediaVersion, props.cameraFilter]);
+  // v1.2.1: Đồng bộ tích chọn từ bên ngoài (vd: sau khi bấm "Chọn X file trên Ổ 1" trong Lọc mã khách)
+  const { externalSelected, onExternalSelectedApplied } = props;
+  useEffect(() => {
+    if (!externalSelected || externalSelected.size === 0) return;
+    const indices: number[] = [];
+    for (let i = 0; i < visibleItems.length; i++) {
+      if (externalSelected.has(visibleItems[i].fullPath)) indices.push(i);
+    }
+    if (indices.length > 0) {
+      selection.applyMarquee(indices, new Set());
+      onExternalSelectedApplied?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalSelected, visibleItems]);
+
   const viewMenu = () => {
     // Mở menu View => đọc thông tin mọi file đang có (để biết các máy quay)
     requestMediaInfo(visibleItems);
@@ -176,7 +242,8 @@ export function FilePaneView(props: FilePaneViewProps) {
             set: props.onCameraFilterChange,
             loading: cameraList.pending,
           }
-        : undefined
+        : undefined,
+      { mode: props.mode, setMode: props.onModeChange }
     );
   };
 
@@ -327,26 +394,9 @@ export function FilePaneView(props: FilePaneViewProps) {
 
   return (
     <>
-      <div className="px-2 py-1 bg-[#16161b] border-b border-[#2b2b34] flex items-center gap-1.5 shrink-0">
-        <div className="inline-flex rounded border border-[#2e2e38] overflow-hidden shrink-0">
-          <button
-            onClick={() => props.onModeChange('tree')}
-            className={`px-1.5 py-0.5 text-[10.5px] inline-flex items-center gap-1 border-r border-[#2e2e38] ${
-              props.mode === 'tree' ? t.seg : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-            title="Cây thư mục: mở từng cấp như Explorer"
-          >
-            <ListTree className="w-3 h-3" /> Cây
-          </button>
-          <button
-            onClick={() => props.onModeChange('flat')}
-            className={`px-1.5 py-0.5 text-[10.5px] inline-flex items-center gap-1 ${
-              props.mode === 'flat' ? t.seg : 'text-zinc-400 hover:text-zinc-200'
-            }`}
-            title="Phẳng: mọi file trong các thư mục con"
-          >
-            <List className="w-3 h-3" /> Phẳng
-          </button>
+      <div className="px-2 py-1.5 bg-[#121215] border-b border-white/[0.06] flex items-center gap-1.5 shrink-0">
+        <div className="shrink-0 pl-0.5 flex items-center" title="Chọn tất cả / Bỏ chọn tất cả">
+          {selectAllBox}
         </div>
         <button
           data-view-button
@@ -354,29 +404,234 @@ export function FilePaneView(props: FilePaneViewProps) {
             const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
             openContextMenuAt(r.left, r.bottom + 2, viewMenu());
           }}
-          className="shrink-0 px-1.5 py-0.5 rounded border border-[#2e2e38] text-[10.5px] inline-flex items-center gap-1 text-zinc-300 hover:text-white hover:bg-[#25252d]"
-          title="View: Large icons / Tiles / List / Details, nhóm, lọc máy quay (Ctrl + cuộn chuột để đổi cỡ)"
+          className="shrink-0 px-1.5 py-0.5 rounded-lg bg-[#1a1d24] border border-white/[0.07] text-[10.5px] inline-flex items-center gap-1 text-zinc-300 hover:text-white hover:bg-white/[0.08]"
+          title="View: Cây/Phẳng, Icons/Tiles/List/Details, nhóm, lọc máy quay"
         >
           <LayoutGrid className="w-3 h-3" /> View ▾
         </button>
-        <div className="flex-1 min-w-0 flex items-center gap-1 bg-[#101013] border border-[#2b2b34] rounded px-1.5">
-          <Search className="w-3 h-3 text-zinc-500 shrink-0" />
+        <select
+          value={sort.key === 'size' ? (sort.asc ? 'size-asc' : 'size-desc') : sort.key}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v === 'size-desc') props.onSortChange({ key: 'size', asc: false });
+            else if (v === 'size-asc') props.onSortChange({ key: 'size', asc: true });
+            else {
+              const k = v as SortKey;
+              props.onSortChange(sort.key === k ? { key: k, asc: !sort.asc } : { key: k, asc: k === 'name' });
+            }
+          }}
+          className="shrink-0 bg-[#18181c] border border-white/[0.08] rounded-lg px-1.5 py-0.5 text-[10.5px] text-zinc-200 outline-none cursor-pointer"
+          title="Sắp xếp danh sách"
+        >
+          <option value="name" className="bg-[#121215]">Tên {sort.key === 'name' ? (sort.asc ? '▲' : '▼') : ''}</option>
+          <option value="date" className="bg-[#121215]">Ngày {sort.key === 'date' ? (sort.asc ? '▲' : '▼') : ''}</option>
+          <option value="size-desc" className="bg-[#121215]">Size: Lớn → Nhỏ</option>
+          <option value="size-asc" className="bg-[#121215]">Size: Nhỏ → Lớn</option>
+          <option value="duration" className="bg-[#121215]">Thời lượng {sort.key === 'duration' ? (sort.asc ? '▲' : '▼') : ''}</option>
+        </select>
+        <div className="flex-1 min-w-0 flex items-center gap-1 bg-[#18181c] border border-white/[0.08] rounded-lg px-1.5">
+          <Search className="w-3 h-3 text-zinc-400 shrink-0" />
           <input
+            ref={props.searchInputRef}
             value={props.query}
             onChange={(e) => props.onQueryChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Escape') props.onQueryChange('');
               e.stopPropagation();
             }}
-            placeholder="Tìm tên file..."
+            placeholder="Tìm file..."
             className="flex-1 min-w-0 bg-transparent py-0.5 text-[11px] text-zinc-100 outline-none"
           />
           {props.query && (
-            <button onClick={() => props.onQueryChange('')} className="text-zinc-500 hover:text-zinc-200" title="Xoá tìm kiếm">
+            <button onClick={() => props.onQueryChange('')} className="text-zinc-400 hover:text-white" title="Xoá tìm kiếm">
               <X className="w-3 h-3" />
             </button>
           )}
         </div>
+
+        {/* Lọc Loại (Type) & Dung lượng (Size) */}
+        {props.onTypeFilterChange && props.onMinSizeFilterChange && (
+          <div ref={typePopRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setTypePopOpen((v) => !v)}
+              className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-semibold transition whitespace-nowrap ${
+                (props.typeFilter && props.typeFilter !== 'all') || (props.minSizeFilter ?? 0) > 0
+                  ? 'bg-orange-500/20 border-orange-500/50 text-orange-200'
+                  : 'bg-[#18181c] border-white/[0.08] text-zinc-300 hover:text-white'
+              }`}
+              title="Lọc theo Loại file (RAW/JPG/Video/Thư mục) và Dung lượng (> 50MB..> 5GB)"
+            >
+              Lọc ▾
+            </button>
+            {typePopOpen && (
+              <div className="absolute right-0 top-7 z-[90] w-60 rounded-xl bg-[#18181c] border border-white/[0.12] shadow-2xl p-2.5 space-y-2.5 text-[11.5px] text-zinc-200">
+                <div className="space-y-1">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Loại (Type)</div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {(
+                      [
+                        ['all', 'Tất cả'],
+                        ['folder', 'Thư mục'],
+                        ['raw', 'RAW'],
+                        ['photo', 'JPG/PNG'],
+                        ['video', 'Video'],
+                        ['other', 'Khác'],
+                      ] as const
+                    ).map(([id, lbl]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => props.onTypeFilterChange!(id)}
+                        className={`px-1.5 py-1 rounded-md border text-[10.5px] font-semibold transition ${
+                          (props.typeFilter ?? 'all') === id
+                            ? 'bg-[#F05A1A] border-orange-400 text-white'
+                            : 'bg-[#121215] border-white/[0.06] text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-1 pt-1.5 border-t border-white/[0.08]">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Dung lượng tối thiểu</div>
+                  <div className="grid grid-cols-2 gap-1">
+                    {(
+                      [
+                        [0, 'Mọi kích thước'],
+                        [52_428_800, '> 50 MB'],
+                        [209_715_200, '> 200 MB'],
+                        [1_073_741_824, '> 1 GB'],
+                        [5_368_709_120, '> 5 GB'],
+                      ] as const
+                    ).map(([val, lbl]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => props.onMinSizeFilterChange!(val)}
+                        className={`px-2 py-1 rounded-md border text-[10.5px] font-semibold transition ${
+                          (props.minSizeFilter ?? 0) === val
+                            ? 'bg-[#F05A1A] border-orange-400 text-white'
+                            : 'bg-[#121215] border-white/[0.06] text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Popover đầy đủ Sao (0–5★) + 5 Màu Lightroom + Ẩn JPG trùng RAW */}
+        {props.onStarColorFilterChange && props.starColorFilter && (
+          <div ref={starPopRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setStarPopOpen((v) => !v)}
+              className={`px-2 py-0.5 rounded-lg border text-[10.5px] font-semibold transition whitespace-nowrap inline-flex items-center gap-1 ${
+                props.starColorFilter.rating !== null || props.starColorFilter.label || props.starColorFilter.hidePairedJpg
+                  ? 'bg-orange-500/20 border-orange-500/50 text-orange-200'
+                  : 'bg-[#18181c] border-white/[0.08] text-amber-300/90 hover:text-amber-200 hover:bg-white/[0.08]'
+              }`}
+              title="Lọc đầy đủ theo Sao (0–5★), Màu Lightroom (.xmp) & Ẩn JPG trùng RAW"
+            >
+              {props.starColorFilter.label && (
+                <span className={`w-2 h-2 rounded-full ${LABEL_DOTS.find((d) => d.id === props.starColorFilter!.label)?.cls || ''}`} />
+              )}
+              <span>
+                {props.starColorFilter.rating === null
+                  ? '★ Sao/Màu ▾'
+                  : props.starColorFilter.rating === 0
+                  ? '0★ ▾'
+                  : `${props.starColorFilter.mode === 'eq' ? '=' : '≥'}${props.starColorFilter.rating}★ ▾`}
+              </span>
+            </button>
+            {starPopOpen && (
+              <div className="absolute right-0 top-7 z-[90] w-64 rounded-xl bg-[#18181c] border border-white/[0.12] shadow-2xl p-3 space-y-2.5 text-[11.5px] text-zinc-200">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Số sao Lightroom (.xmp)</span>
+                  <div className="inline-flex rounded-md overflow-hidden border border-white/[0.1] text-[10px]">
+                    <button
+                      type="button"
+                      onClick={() => props.onStarColorFilterChange!({ ...props.starColorFilter!, mode: 'gte' })}
+                      className={`px-1.5 py-0.5 font-bold ${props.starColorFilter.mode === 'gte' ? 'bg-[#F05A1A] text-white' : 'bg-[#121215] text-zinc-400'}`}
+                    >
+                      ≥
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => props.onStarColorFilterChange!({ ...props.starColorFilter!, mode: 'eq' })}
+                      className={`px-1.5 py-0.5 font-bold ${props.starColorFilter.mode === 'eq' ? 'bg-[#F05A1A] text-white' : 'bg-[#121215] text-zinc-400'}`}
+                    >
+                      =
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {([null, 0, 1, 2, 3, 4, 5] as const).map((r) => (
+                    <button
+                      key={String(r)}
+                      type="button"
+                      onClick={() => props.onStarColorFilterChange!({ ...props.starColorFilter!, rating: r })}
+                      className={`px-1.5 py-1 rounded-md border text-[10.5px] font-bold transition ${
+                        props.starColorFilter!.rating === r
+                          ? 'bg-[#F05A1A] border-orange-400 text-white'
+                          : 'bg-[#121215] border-white/[0.06] text-amber-300/90 hover:text-white'
+                      }`}
+                    >
+                      {r === null ? 'Tất cả' : r === 0 ? '0★' : `${r}★`}
+                    </button>
+                  ))}
+                </div>
+                <div className="space-y-1.5 pt-2 border-t border-white/[0.08]">
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-zinc-500">Nhãn màu Lightroom</div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => props.onStarColorFilterChange!({ ...props.starColorFilter!, label: '' })}
+                      className={`px-2 py-0.5 rounded-md border text-[10.5px] font-semibold ${
+                        !props.starColorFilter.label ? 'bg-white/15 border-white/30 text-white' : 'bg-[#121215] border-white/[0.06] text-zinc-400'
+                      }`}
+                    >
+                      Tất cả
+                    </button>
+                    {LABEL_DOTS.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        title={`Màu ${d.name}`}
+                        onClick={() =>
+                          props.onStarColorFilterChange!({
+                            ...props.starColorFilter!,
+                            label: props.starColorFilter!.label === d.id ? '' : d.id,
+                          })
+                        }
+                        className={`w-5 h-5 rounded-full ${d.cls} transition ${
+                          props.starColorFilter!.label === d.id ? 'ring-2 ring-white scale-110' : 'opacity-70 hover:opacity-100'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </div>
+                <label className="pt-2 border-t border-white/[0.08] flex items-center gap-2 text-[11px] text-zinc-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={props.starColorFilter.hidePairedJpg}
+                    onChange={(e) =>
+                      props.onStarColorFilterChange!({ ...props.starColorFilter!, hidePairedJpg: e.target.checked })
+                    }
+                    className="accent-orange-500 w-3.5 h-3.5"
+                  />
+                  <span>Chỉ hiện RAW (ẩn JPG trùng tên)</span>
+                </label>
+              </div>
+            )}
+          </div>
+        )}
         {props.cameraFilter && (
           <button
             onClick={() => props.onCameraFilterChange?.('')}
@@ -391,6 +646,20 @@ export function FilePaneView(props: FilePaneViewProps) {
 
       <div
         {...list.containerProps}
+        onKeyDown={(e) => {
+          if (e.key === ' ' && props.onQuickLook) {
+            const target =
+              (selection.focusIndex !== null ? visibleItems[selection.focusIndex] : undefined) ??
+              visibleItems.find((f) => selection.selected.has(f.fullPath));
+            if (target && !target.isDirectory) {
+              e.preventDefault();
+              e.stopPropagation();
+              props.onQuickLook(target);
+              return;
+            }
+          }
+          list.containerProps.onKeyDown(e);
+        }}
         onContextMenuCapture={(e) => {
           lastMenuPos.current = { x: e.clientX, y: e.clientY };
         }}
@@ -398,36 +667,10 @@ export function FilePaneView(props: FilePaneViewProps) {
         style={{ contain: 'content' }}
       >
         {list.overlays}
-        {isGrid ? (
+        {isGrid ? null : (
           <div
             data-pane-header
-            className="sticky top-0 z-10 flex items-center gap-1 px-2 bg-[#202026] text-zinc-400 text-[10.5px] font-semibold border-b border-[#2b2b34]"
-            style={{ height: HEADER_H }}
-          >
-            {selectAllBox}
-            <span className="ml-1 mr-1 text-zinc-500 font-normal">Sort:</span>
-            {(
-              [
-                ['name', 'Name'],
-                ['date', 'Date'],
-                ['size', 'Size'],
-                ['duration', 'Duration'],
-              ] as const
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                onClick={() => sortBy(k)}
-                className={`px-1.5 py-px rounded hover:text-zinc-200 ${sort.key === k ? 'bg-white/10 text-zinc-100' : ''}`}
-              >
-                {label}
-                {arrow(k)}
-              </button>
-            ))}
-          </div>
-        ) : (
-          <div
-            data-pane-header
-            className="sticky top-0 z-10 grid items-center bg-[#202026] text-zinc-400 text-[10.5px] font-semibold border-b border-[#2b2b34]"
+            className="sticky top-0 z-10 grid items-center bg-[#121215] text-zinc-400 text-[10.5px] font-semibold border-b border-white/[0.08]"
             style={{ gridTemplateColumns: cols, height: HEADER_H }}
           >
             <div className="pl-2">{selectAllBox}</div>
@@ -454,7 +697,7 @@ export function FilePaneView(props: FilePaneViewProps) {
         )}
 
         {content ? (
-          <div className="absolute inset-x-0 bottom-0" style={{ top: HEADER_H }}>
+          <div className="absolute inset-x-0 bottom-0" style={{ top: isGrid ? 0 : HEADER_H }}>
             {content}
           </div>
         ) : isGrid ? (
@@ -465,6 +708,7 @@ export function FilePaneView(props: FilePaneViewProps) {
               const f = row.entry;
               const isSelected = selection.selected.has(f.fullPath);
               const selectable = isSelectable(f);
+              const stem = f.name.replace(/\.[^.]+$/, '').toLowerCase();
               return (
                 <GridCell
                   key={f.fullPath}
@@ -481,6 +725,11 @@ export function FilePaneView(props: FilePaneViewProps) {
                   canDrag={Boolean(props.dragType) && selectable && isSelected}
                   tone={tone}
                   showDate={props.showDate}
+                  uploaded={Boolean(props.uploadedPaths?.has(f.fullPath))}
+                  hasXmp={Boolean(f.mediaType === 'raw' && props.xmpStems?.has(stem))}
+                  hasPairedJpg={Boolean(f.mediaType === 'raw' && props.pairedJpgStems?.has(stem))}
+                  onQuickLook={props.onQuickLook}
+                  onQuickUploadOne={props.onQuickUploadOne}
                   onCheck={(e) => {
                     if (list.isClickSuppressed()) return;
                     selection.toggleOne(idx, f, e);
@@ -568,13 +817,34 @@ export function FilePaneView(props: FilePaneViewProps) {
                     >
                       <FileIcon type={f.isDirectory ? 'folder' : f.mediaType} />
                       <span className="truncate font-medium">{f.name}</span>
+                      {f.isCorrupt && (
+                        <span
+                          className="shrink-0 px-1 py-px rounded bg-red-600 text-white text-[8.5px] font-extrabold"
+                          title={f.corruptReason || 'File lỗi'}
+                        >
+                          LỖI
+                        </span>
+                      )}
+                      {f.xmpRating && f.xmpRating > 0 && (
+                        <span className="shrink-0 text-[9.5px] text-amber-300 tracking-tighter">
+                          {'★'.repeat(Math.min(5, f.xmpRating))}
+                        </span>
+                      )}
                     </div>
                   </div>
                   {layout === 'details' && showDurationCol && (
                     <div className="px-2 text-right whitespace-nowrap text-zinc-400 tabular-nums">{formatDuration(dur)}</div>
                   )}
                   {layout === 'details' && (
-                    <div className="px-2 text-right whitespace-nowrap text-zinc-400 tabular-nums">
+                    <div
+                      className={`px-2 text-right whitespace-nowrap tabular-nums ${
+                        !f.isDirectory && f.sizeBytes >= 1_073_741_824
+                          ? 'text-orange-400 font-bold'
+                          : !f.isDirectory && f.sizeBytes >= 209_715_200
+                          ? 'text-amber-300 font-semibold'
+                          : 'text-zinc-400'
+                      }`}
+                    >
                       {f.isDirectory ? (f.sizeBytes > 0 ? formatBytes(f.sizeBytes) : 'Folder') : formatBytes(f.sizeBytes)}
                     </div>
                   )}

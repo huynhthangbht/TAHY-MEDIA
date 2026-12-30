@@ -1,4 +1,3 @@
-import type { PostAction } from '../components/layout/RibbonToolbar';
 import type { useColumnLayout } from '../hooks/useColumnLayout';
 import type {
   BackupHistoryItem,
@@ -10,6 +9,8 @@ import type {
 } from '../types/framebackup';
 
 /** "Nén" = theo kiểu đóng gói ở thanh trên; "Không nén" = up nguyên file, giữ cấu trúc thư mục. */
+export type PostAction = 'drive-report-sleep' | 'drive-report-shutdown' | 'drive-report-only' | 'upload-only-no-report';
+
 export type UploadPackChoice = 'pack' | 'none';
 
 export interface CardTab {
@@ -47,6 +48,10 @@ export interface SharedWorkspace {
   driveLink: string;
   setDriveLink: (v: string) => void;
   driveAuth: DriveAuthStatus;
+  /** v1.4.2: hỗ trợ đổi nhiều tài khoản Google Drive ngay trên Cột 4. */
+  driveAccounts: DriveAuthStatus[];
+  selectedDriveAccountId: import('../types/framebackup').DriveAccountId;
+  setSelectedDriveAccountId: (id: import('../types/framebackup').DriveAccountId) => void;
   driveFolderCheck: DriveFolderCheckResult | null;
   checkingDriveLink: boolean;
   checkDriveLink: (link?: string, silent?: boolean) => Promise<DriveFolderCheckResult | null>;
@@ -60,6 +65,7 @@ export interface SharedWorkspace {
   openDriveTransfer?: () => void;
   openDriveShare?: (urlOrId: string, name?: string) => void;
   openPhotoCull?: (dirPath: string) => void;
+  openDriveCull?: (accountId: import('../types/framebackup').DriveAccountId, folderId: string, folderName?: string) => void;
   openLutDelog?: (dirPath: string) => void;
   /** v1.6: tải nhanh 1 file đang thấy trên Cột 4 về máy (không nén). */
   quickDownloadDriveFile?: (file: { id: string; name: string }) => void;
@@ -83,6 +89,15 @@ export interface SharedWorkspace {
   setParallelChoice: (v: 'ask' | 'parallel' | 'queue') => void;
   /** Thẻ đã chép & verify trong phiên này (để Eject không hỏi lại). */
   verifiedCardRoots: Set<string>;
+  /** v1.2.0: điều khiển tab thẻ gọn ngay trong Dòng 2 (Action Bar). */
+  tabs: CardTab[];
+  activeTabId: string;
+  tabStatuses: Record<string, WorkspaceStatus | undefined>;
+  onSelectTab: (id: string) => void;
+  onAddTab: () => void;
+  onCloseTab: (id: string) => void;
+  /** v1.2.0: đăng ký hàm kích hoạt Test/Demo lệch ngày cho tab đang mở. */
+  registerDemoMismatch?: (fn: (() => void) | null) => void;
 }
 
 export const BACKUP_HISTORY_LIMIT = 100;

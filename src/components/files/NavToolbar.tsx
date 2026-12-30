@@ -1,4 +1,4 @@
-import { ArrowLeft, ArrowRight, ArrowUp, ChevronRight, FolderOpen, FolderTree, Loader2, Monitor, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUp, ChevronRight, FolderOpen, FolderTree, Loader2, Monitor, RefreshCw, Star } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FolderNav } from '../../hooks/useFolderNav';
 import { specialIcon, useSpecialFolders } from '../../hooks/useSpecialFolders';
@@ -95,6 +95,8 @@ interface NavToolbarProps {
   disabled?: boolean;
   /** Chuột phải trên từng đoạn của thanh địa chỉ. */
   pathActions?: PathMenuActions;
+  /** v1.2.0: danh sách Show gần đây (8 thư mục mở gần nhất ở Ổ 1). */
+  recentDirs?: string[];
 }
 
 const btn =
@@ -104,7 +106,7 @@ const btn =
  * Thanh điều hướng kiểu Explorer: ← Lùi, → Tiến, ↑ Lên, thanh địa chỉ bấm từng đoạn,
  * bấm › để sổ thư mục con, bấm vào chỗ trống của thanh địa chỉ để gõ đường dẫn.
  */
-export function NavToolbar({ nav, drives, treeOpen, onToggleTree, onRefresh, onPickFolder, placeholder, disabled, pathActions }: NavToolbarProps) {
+export function NavToolbar({ nav, drives, treeOpen, onToggleTree, onRefresh, onPickFolder, placeholder, disabled, pathActions, recentDirs }: NavToolbarProps) {
   const special = useSpecialFolders();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -156,7 +158,31 @@ export function NavToolbar({ nav, drives, treeOpen, onToggleTree, onRefresh, onP
   };
 
   return (
-    <div className="px-1.5 py-1 bg-[#1b1b20] border-b border-[#2b2b34] flex items-center gap-0.5 min-w-0">
+    <div className="px-1.5 py-1 bg-[#121215] border-b border-white/[0.06] flex items-center gap-0.5 min-w-0">
+      {recentDirs && (
+        <button
+          className={`w-6 h-6 shrink-0 inline-flex items-center justify-center rounded-md border transition ${
+            recentDirs.length > 0
+              ? 'bg-amber-500/15 hover:bg-amber-500/30 border-amber-400/45 text-amber-300'
+              : 'border-transparent text-zinc-500'
+          }`}
+          disabled={disabled || recentDirs.length === 0}
+          onClick={(e) => {
+            const anchor = (e.currentTarget as HTMLElement).getBoundingClientRect();
+            setDrop({
+              anchor,
+              loading: false,
+              items: recentDirs.map((p) => {
+                const segsP = p.replace(/[\\/]+$/, '').split(/[\\/]/).filter(Boolean);
+                return { icon: '⭐', label: segsP[segsP.length - 1] || p, sub: segsP.slice(-3, -1).join('/'), path: p };
+              }),
+            });
+          }}
+          title={recentDirs.length > 0 ? `Show gần đây (${recentDirs.length})` : 'Chưa có thư mục Show gần đây'}
+        >
+          <Star className={`w-3.5 h-3.5 ${recentDirs.length > 0 ? 'fill-amber-400 text-amber-300' : ''}`} />
+        </button>
+      )}
       <button className={btn} disabled={disabled || !nav.canBack} onClick={nav.back} title="Lùi (Alt+← / nút Back của chuột)">
         <ArrowLeft className="w-3.5 h-3.5" />
       </button>
@@ -179,7 +205,7 @@ export function NavToolbar({ nav, drives, treeOpen, onToggleTree, onRefresh, onP
           }}
           onBlur={() => setEditing(false)}
           placeholder={placeholder}
-          className="flex-1 min-w-0 h-6 bg-[#101013] border border-blue-500/70 rounded px-2 text-[11px] text-zinc-100 outline-none"
+          className="flex-1 min-w-0 h-6 bg-[#18181c] border border-orange-500/60 rounded-lg px-2 text-[11px] text-zinc-100 outline-none"
         />
       ) : (
         <div
@@ -190,7 +216,7 @@ export function NavToolbar({ nav, drives, treeOpen, onToggleTree, onRefresh, onP
             setEditing(true);
           }}
           title="Bấm vào chỗ trống để gõ đường dẫn"
-          className="flex-1 min-w-0 h-6 flex items-center bg-[#101013] border border-[#2b2b34] rounded overflow-x-auto overflow-y-hidden whitespace-nowrap text-[11px] cursor-text [scrollbar-width:none]"
+          className="flex-1 min-w-0 h-6 flex items-center bg-[#18181c] border border-white/10 rounded-lg overflow-x-auto overflow-y-hidden whitespace-nowrap text-[11px] cursor-text [scrollbar-width:none]"
         >
           <button
             className="h-full px-1 shrink-0 text-zinc-400 hover:bg-white/10 hover:text-white"

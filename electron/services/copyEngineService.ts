@@ -41,7 +41,7 @@ export async function detectCopyEngines(): Promise<CopyEngineOption[]> {
   const engines: CopyEngineOption[] = [
     {
       id: 'builtin',
-      name: 'FrameBackup Built-in (XXHash64)',
+      name: 'TAHY MEDIA Built-in (XXHash64)',
       description: 'Mặc định — Hỗ trợ Date Guard, Smart Resume, thanh % thật & Verify XXHash64',
       available: true,
       platform: 'all',

@@ -1,10 +1,12 @@
+import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-/** Ghi danh sách (mỗi dòng 1 đường dẫn) vào file tạm trong thư mục temp của OS. Trả về đường dẫn file. */
+/** Ghi danh sách (mỗi dòng 1 đường dẫn) vào file tạm trong thư mục temp của OS (kèm hậu tố ngẫu nhiên tránh đụng độ khi chạy song song). */
 export async function writeTempListFile(prefix: string, lines: string[], eol: '\n' | '\r\n' = '\n'): Promise<string> {
-  const filePath = path.join(os.tmpdir(), `${prefix}_${Date.now()}.txt`);
+  const unique = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const filePath = path.join(os.tmpdir(), `${prefix}_${unique}.txt`);
   await fsp.writeFile(filePath, lines.join(eol), 'utf8');
   return filePath;
 }

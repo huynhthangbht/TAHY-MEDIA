@@ -1,16 +1,19 @@
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import type { DriveInfo } from '../shared/types';
 import { listSystemDrives } from './diskService';
 
 /**
- * Tự nhận thẻ / ổ cứng khi cắm hoặc rút (v1.4).
- * Mỗi 2 giây chỉ làm việc rất nhẹ: Windows = thử từng ký tự ổ A–Z, macOS = đọc /Volumes.
- * Chỉ khi danh sách thay đổi mới đọc lại đầy đủ (tên ổ, dung lượng) rồi báo cho giao diện.
+ * v2.5.18: Tự nhận thẻ nhớ / ổ cứng gắn ngoài theo thời gian thực:
+ * - macOS: fs.watch('/Volumes') tức thì + polling nhẹ 1.5s chống bỏ sót sự kiện mount/unmount.
+ * - Windows: polling nhẹ 1.5s qua ký tự ổ A–Z.
  */
-const POLL_MS = 2_000;
+const POLL_MS = 1_500;
 
 let timer: NodeJS.Timeout | null = null;
-let lastSig = '';
+let volWatcher: fsSync.FSWatcher | null = null;
+let watchDebounce: NodeJS.Timeout | null = null;
+let lastSig: string | null = null;
 let busy = false;
 
 async function signature(): Promise<string> {
@@ -37,9 +40,10 @@ async function signature(): Promise<string> {
 
 export function startDriveWatcher(onChange: (drives: DriveInfo[]) => void) {
   stopDriveWatcher();
-  void signature().then((s) => (lastSig = s));
-  timer = setInterval(async () => {
-    if (busy) return;
+  lastSig = null;
+
+  const checkNow = async () => {
+    if (busy || lastSig === null) return;
     busy = true;
     try {
       const sig = await signature();
@@ -52,10 +56,44 @@ export function startDriveWatcher(onChange: (drives: DriveInfo[]) => void) {
     } finally {
       busy = false;
     }
+  };
+
+  void signature().then((s) => {
+    if (lastSig === null) lastSig = s;
+  });
+
+  if (process.platform === 'darwin') {
+    try {
+      volWatcher = fsSync.watch('/Volumes', () => {
+        if (watchDebounce) clearTimeout(watchDebounce);
+        watchDebounce = setTimeout(() => {
+          void checkNow();
+        }, 350);
+      });
+      volWatcher.on('error', () => {
+        // Fallback sang polling
+      });
+    } catch {
+      // Fallback sang polling
+    }
+  }
+
+  timer = setInterval(() => {
+    void checkNow();
   }, POLL_MS);
 }
 
 export function stopDriveWatcher() {
   if (timer) clearInterval(timer);
   timer = null;
+  if (watchDebounce) clearTimeout(watchDebounce);
+  watchDebounce = null;
+  if (volWatcher) {
+    try {
+      volWatcher.close();
+    } catch {
+      // ignore
+    }
+    volWatcher = null;
+  }
 }

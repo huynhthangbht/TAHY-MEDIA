@@ -16,10 +16,13 @@ export function getXxhash() {
   return xxhashApiPromise;
 }
 
-/** XXHash64 (hex) của 1 file, hủy được bằng signal. */
-export async function hashFileXx64(filePath: string, signal: AbortSignal): Promise<string> {
-  const api = await getXxhash();
-  const hasher = api.create64();
+/** Đọc stream file chung cho XXHash64 và MD5, hỗ trợ hủy an toàn bằng AbortSignal. */
+function streamHashFile(
+  filePath: string,
+  signal: AbortSignal,
+  onChunk: (chunk: Buffer) => void,
+  finalize: () => string
+): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     const stream = fs.createReadStream(filePath, { highWaterMark: STREAM_CHUNK_BYTES });
     const onAbort = () => {
@@ -33,36 +36,36 @@ export async function hashFileXx64(filePath: string, signal: AbortSignal): Promi
       reject(err);
     });
     stream.on('data', (chunk: Buffer | string) => {
-      hasher.update(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+      onChunk(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
     });
     stream.on('end', () => {
       signal.removeEventListener('abort', onAbort);
-      resolve(hasher.digest().toString(16));
+      resolve(finalize());
     });
     if (signal.aborted) return onAbort();
     signal.addEventListener('abort', onAbort, { once: true });
   });
 }
 
+/** XXHash64 (hex) của 1 file, hủy được bằng signal. */
+export async function hashFileXx64(filePath: string, signal: AbortSignal): Promise<string> {
+  const api = await getXxhash();
+  const hasher = api.create64();
+  return streamHashFile(
+    filePath,
+    signal,
+    (buf) => hasher.update(buf),
+    () => hasher.digest().toString(16)
+  );
+}
+
 /** MD5 (hex) của 1 file — so với md5Checksum của Google Drive. */
 export async function hashFileMd5(filePath: string, signal: AbortSignal): Promise<string> {
   const hasher = createHash('md5');
-  return new Promise<string>((resolve, reject) => {
-    const stream = fs.createReadStream(filePath, { highWaterMark: STREAM_CHUNK_BYTES });
-    const onAbort = () => {
-      stream.destroy();
-      reject(cancelledError());
-    };
-    stream.on('error', (err) => {
-      signal.removeEventListener('abort', onAbort);
-      reject(err);
-    });
-    stream.on('data', (chunk: Buffer | string) => hasher.update(chunk));
-    stream.on('end', () => {
-      signal.removeEventListener('abort', onAbort);
-      resolve(hasher.digest('hex'));
-    });
-    if (signal.aborted) return onAbort();
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
+  return streamHashFile(
+    filePath,
+    signal,
+    (buf) => hasher.update(buf),
+    () => hasher.digest('hex')
+  );
 }

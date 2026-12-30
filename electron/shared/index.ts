@@ -7,3 +7,5 @@ export * from './driveLink';
 export * from './constants';
 export * from './report';
 export * from './cloudStorage';
+export * from './mediaExtensions';
+export * from './slug';

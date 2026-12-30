@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { atomicWriteJson, normalizePathKey } from '../lib/fsUtils';
 import { hashFileXx64 } from '../lib/hash';
 import type { CardIngestRecord, Drive2BackupRecord, DriveUploadLedgerRecord, ShowLedgerInfo } from '../shared/types';
 
@@ -30,16 +31,15 @@ const SAVE_DELAY_MS = 2_000;
 let ledgerPath = '';
 let data: LedgerFile = { version: 1, hashes: {}, shows: {} };
 let loaded = false;
+let dirty = false;
 let saveTimer: NodeJS.Timeout | null = null;
 
-const keyOf = (p: string) => {
-  const abs = path.resolve(p);
-  return process.platform === 'win32' || process.platform === 'darwin' ? abs.toLowerCase() : abs;
-};
+const keyOf = normalizePathKey;
 const roundMtime = (ms: number) => Math.floor(ms);
 
 export function initVerifyLedger(userDataDir: string) {
   ledgerPath = path.join(userDataDir, 'verify-ledger.json');
+  dirty = false;
   try {
     const raw = fs.readFileSync(ledgerPath, 'utf8');
     const parsed = JSON.parse(raw) as LedgerFile;
@@ -58,6 +58,7 @@ function prune() {
 }
 
 function scheduleSave() {
+  dirty = true;
   if (!ledgerPath || saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -66,17 +67,17 @@ function scheduleSave() {
 }
 
 export async function flushVerifyLedger() {
-  if (!ledgerPath || !loaded) return;
+  if (!ledgerPath || !loaded || !dirty) return;
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
+  dirty = false;
   prune();
-  const tmp = `${ledgerPath}.tmp`;
   try {
-    await fsp.writeFile(tmp, JSON.stringify(data), 'utf8');
-    await fsp.rename(tmp, ledgerPath);
+    await atomicWriteJson(ledgerPath, data);
   } catch {
+    dirty = true;
     // Không ghi được sổ thì lần sau hash lại — không ảnh hưởng dữ liệu
   }
 }

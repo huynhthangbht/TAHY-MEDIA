@@ -4,11 +4,13 @@ import path from 'node:path';
 import { path7za as path7zaRaw } from '7zip-bin';
 import { resolveUnpackedBinary } from '../lib/binaries';
 import { errorMessage, isCancelledMessage } from '../lib/errors';
+import { getFreeBytes } from '../lib/fsUtils';
 import { createJobPool } from '../lib/jobSlot';
 import { runAbortableProcess } from '../lib/process';
 import { osStagingDir, unlinkQuietly, writeTempListFile } from '../lib/tempFiles';
 import { formatBytes } from '../shared/format';
 import { toSafeAsciiName } from '../shared/paths';
+import { statsOf } from '../shared/report';
 import type { PackageProgressEvent, PackageRequest, PackageResult } from '../shared/types';
 import { listSystemDrives, scanFilesRecursive, scanSelectedFiles } from './diskService';
 
@@ -89,25 +91,31 @@ function run7za(
   });
 }
 
-/** Dung lượng trống (bytes) của thư mục đích, trả -1 nếu không đọc được. */
-async function getDirFreeBytes(dir: string): Promise<number> {
+/** v1.1: Tự động chuyển thư mục nén tạm sang ổ hệ thống nếu ổ 1 gần đầy (vd. nén thẳng từ Ổ 1 còn trống ít GB). */
+async function ensureStagingWithSpace(
+  currentStaging: string,
+  safeProj: string,
+  neededBytes: number,
+  isCompressed7z: boolean,
+  hasCustomDir: boolean
+): Promise<string> {
+  const est = (isCompressed7z ? Math.ceil(neededBytes * 0.6) : neededBytes) + 64 * 1024 * 1024;
+  const curFree = await getFreeBytes(currentStaging);
+  if (curFree >= est || curFree < 0 || hasCustomDir) return currentStaging;
+  const tmp = osStagingDir(safeProj);
   try {
-    const statfsFn = (fsp as unknown as { statfs?: (p: string) => Promise<{ bavail: number; bsize: number }> }).statfs;
-    if (typeof statfsFn !== 'function') return -1;
-    const info = await statfsFn(dir);
-    if (info && typeof info.bavail === 'number' && typeof info.bsize === 'number') {
-      return info.bavail * info.bsize;
-    }
+    await fsp.mkdir(tmp, { recursive: true });
+    const tmpFree = await getFreeBytes(tmp);
+    if (tmpFree > curFree) return tmp;
   } catch {
-    // Bỏ qua nếu hệ thống không hỗ trợ statfs
+    // ignore
   }
-  return -1;
+  return currentStaging;
 }
 
-/** Kiểm tra chỗ trống trước khi nén để báo sớm thay vì nén tới 89% mới lỗi đầy ổ. */
 async function assertEnoughSpaceForArchive(stagingDir: string, archiveBytes: number, isCompressed7z: boolean) {
   if (archiveBytes <= 0) return;
-  const freeBytes = await getDirFreeBytes(stagingDir);
+  const freeBytes = await getFreeBytes(stagingDir);
   if (freeBytes < 0) return;
   // Zip Store hầu như giữ nguyên dung lượng gốc (+ 64MB header/tạm); 7z ước lượng bảo thủ ít nhất 60% + 64MB
   const neededBytes = (isCompressed7z ? Math.ceil(archiveBytes * 0.6) : archiveBytes) + 64 * 1024 * 1024;
@@ -252,6 +260,48 @@ async function resolveSafePackStagingDir(
   return fallback;
 }
 
+/**
+ * Chuẩn bị đầu vào cho 7za khi chỉ đóng gói 1 danh sách file cụ thể.
+ * Trên macOS APFS, p7zip 16.02 (7zip-bin) tự chuyển tên file trong @listfile sang NFD
+ * khiến đường dẫn có dấu tiếng Việt (NFC trên APFS) báo "No more files".
+ * Giải pháp không tốn dung lượng: tạo thư mục symlink tạm và nén bằng `7za -l <archive> .`.
+ */
+async function prepare7zaListTarget(
+  sourceDir: string,
+  files: Array<{ fullPath: string; relativePath: string }>
+): Promise<{ cwd: string; extraArgs: string[]; targetArg: string; cleanup: () => Promise<void> }> {
+  const hasNonAscii = files.some((f) => /[^\x00-\x7f]/.test(f.relativePath));
+  if (process.platform === 'darwin' && hasNonAscii) {
+    const symRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'tahy_7z_sym_'));
+    try {
+      for (const f of files) {
+        const linkPath = path.join(symRoot, f.relativePath);
+        await fsp.mkdir(path.dirname(linkPath), { recursive: true });
+        await fsp.symlink(f.fullPath, linkPath);
+      }
+      return {
+        cwd: symRoot,
+        extraArgs: ['-l'],
+        targetArg: '.',
+        cleanup: () => fsp.rm(symRoot, { recursive: true, force: true }).catch(() => {}),
+      };
+    } catch (err) {
+      await fsp.rm(symRoot, { recursive: true, force: true }).catch(() => {});
+      throw err;
+    }
+  }
+  const listFile = await writeTempListFile(
+    'fb_pack',
+    files.map((f) => f.relativePath)
+  );
+  return {
+    cwd: sourceDir,
+    extraArgs: ['-scsUTF-8'],
+    targetArg: `@${listFile}`,
+    cleanup: () => unlinkQuietly(listFile),
+  };
+}
+
 export async function packageForDrive(
   req: PackageRequest,
   onProgress: (ev: PackageProgressEvent) => void
@@ -260,9 +310,9 @@ export async function packageForDrive(
   const { signal } = jobController;
 
   const safeProj = toSafeAsciiName(req.projectName);
-  const stagingDir = await resolveSafePackStagingDir(req.sourceDir, safeProj, req.packOutputDir);
+  let stagingDir = await resolveSafePackStagingDir(req.sourceDir, safeProj, req.packOutputDir);
 
-  let tempListFile: string | null = null;
+  let cleanupInput: (() => Promise<void>) | null = null;
   let currentArchivePath: string | null = null;
 
   try {
@@ -271,7 +321,8 @@ export async function packageForDrive(
     const allFiles = hasSelection
       ? await scanSelectedFiles(req.sourceDir, req.selectedFilePaths!, false)
       : await scanFilesRecursive(req.sourceDir, false);
-    const sourceInfo = { sourceFiles: allFiles.length, sourceBytes: allFiles.reduce((s, f) => s + f.sizeBytes, 0) };
+    const sourceStats = statsOf(allFiles);
+    const sourceInfo = { sourceFiles: sourceStats.files, sourceBytes: sourceStats.bytes, sourceByType: sourceStats.byType };
 
     if (req.packMode === 'none') {
       const totalBytes = allFiles.reduce((s, f) => s + f.sizeBytes, 0);
@@ -294,14 +345,13 @@ export async function packageForDrive(
 
       if (photoOrRaw.length > 0) {
         const photosBytes = photoOrRaw.reduce((s, f) => s + f.sizeBytes, 0);
+        stagingDir = await ensureStagingWithSpace(stagingDir, safeProj, photosBytes, false, Boolean(req.packOutputDir?.trim()));
         await assertEnoughSpaceForArchive(stagingDir, photosBytes, false);
         const archivePath = path.join(stagingDir, `${safeProj}_Photos_Store.zip`);
         currentArchivePath = archivePath;
         await unlinkQuietly(archivePath);
-        tempListFile = await writeTempListFile(
-          'fb_pack',
-          photoOrRaw.map((f) => f.relativePath)
-        );
+        const input = await prepare7zaListTarget(req.sourceDir, photoOrRaw);
+        cleanupInput = input.cleanup;
 
         onProgress({
           status: 'packing',
@@ -310,8 +360,8 @@ export async function packageForDrive(
         });
 
         await run7za(
-          ['a', '-tzip', '-mx=0', '-scsUTF-8', '-bsp1', archivePath, `@${tempListFile}`],
-          req.sourceDir,
+          ['a', '-tzip', '-mx=0', ...input.extraArgs, '-bsp1', archivePath, input.targetArg],
+          input.cwd,
           signal,
           (pct) => {
             onProgress({
@@ -356,24 +406,26 @@ export async function packageForDrive(
 
     // 'zip-store' or '7z' for entire folder (or selected subset)
     const is7z = req.packMode === '7z';
+    stagingDir = await ensureStagingWithSpace(stagingDir, safeProj, sourceInfo.sourceBytes, is7z, Boolean(req.packOutputDir?.trim()));
     await assertEnoughSpaceForArchive(stagingDir, sourceInfo.sourceBytes, is7z);
     const archivePath = path.join(stagingDir, is7z ? `${safeProj}.7z` : `${safeProj}_Store.zip`);
     currentArchivePath = archivePath;
     await unlinkQuietly(archivePath);
 
     let targetArg = '.';
+    let packCwd = req.sourceDir;
+    let extraArgs: string[] = [];
     if (hasSelection) {
-      tempListFile = await writeTempListFile(
-        'fb_pack',
-        allFiles.map((f) => f.relativePath)
-      );
-      targetArg = `@${tempListFile}`;
+      const input = await prepare7zaListTarget(req.sourceDir, allFiles);
+      cleanupInput = input.cleanup;
+      packCwd = input.cwd;
+      extraArgs = input.extraArgs;
+      targetArg = input.targetArg;
     }
 
-    const utf8Args = hasSelection ? ['-scsUTF-8'] : [];
     const args = is7z
-      ? ['a', '-t7z', '-mx=5', ...utf8Args, '-bsp1', archivePath, targetArg]
-      : ['a', '-tzip', '-mx=0', ...utf8Args, '-bsp1', archivePath, targetArg];
+      ? ['a', '-t7z', '-mx=5', ...extraArgs, '-bsp1', archivePath, targetArg]
+      : ['a', '-tzip', '-mx=0', ...extraArgs, '-bsp1', archivePath, targetArg];
 
     onProgress({
       status: 'packing',
@@ -383,7 +435,7 @@ export async function packageForDrive(
 
     await run7za(
       args,
-      req.sourceDir,
+      packCwd,
       signal,
       (pct) => {
         onProgress({
@@ -434,6 +486,6 @@ export async function packageForDrive(
       error: message,
     };
   } finally {
-    await unlinkQuietly(tempListFile);
+    if (cleanupInput) await cleanupInput();
   }
 }

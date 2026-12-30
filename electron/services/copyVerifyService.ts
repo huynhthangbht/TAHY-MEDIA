@@ -5,8 +5,7 @@ import { errorMessage, isCancelledMessage, cancelledError } from '../lib/errors'
 import { getXxhash, hashFileXx64, STREAM_CHUNK_BYTES } from '../lib/hash';
 import { createJobPool } from '../lib/jobSlot';
 import { createThrottle } from '../lib/progress';
-import { formatBytes } from '../shared/format';
-import { calcPercent, calcSpeedMBs } from '../shared/format';
+import { calcPercent, calcSpeedMBs, formatBytes } from '../shared/format';
 import type {
   ConflictPolicy,
   CopyProgressEvent,
@@ -41,11 +40,19 @@ interface PendingTempCopy {
   srcHash: string;
 }
 
-/** Pha 1: Đọc nguồn + ghi file tạm .fbpart + tính XXHash64 nguồn trong cùng 1 lượt đọc. */
+const COPY_HWM_PHOTO = 4 * 1024 * 1024; // 4 MB buffer cho ảnh RAW/JPG
+const COPY_HWM_VIDEO = 8 * 1024 * 1024; // 8 MB buffer cho video lớn (> 200 MB)
+const LARGE_COPY_THRESHOLD = 150 * 1024 * 1024;
+const VIDEO_HWM_THRESHOLD = 200 * 1024 * 1024;
+const SMALL_COPY_CONCURRENCY = 5; // 5 luồng song song cho ảnh RAW/JPG (< 150 MB)
+const LARGE_COPY_CONCURRENCY = 2; // 2 luồng 8MB cho video lớn (>= 150 MB)
+
+/** Pha 1: Đọc nguồn + ghi file tạm .fbpart + tính XXHash64 nguồn trong cùng 1 lượt đọc (Single-Pass Inline XXHash64). */
 async function copyFileToTempAndHashSource(
   srcPath: string,
   destPath: string,
   mtimeMs: number,
+  sizeBytes: number,
   signal: AbortSignal,
   onChunk: (bytes: number) => void
 ): Promise<PendingTempCopy> {
@@ -56,11 +63,12 @@ async function copyFileToTempAndHashSource(
   // Write to temp .fbpart file first so cancel/disconnect never leaves a corrupt partial file
   const tmpDest = `${destPath}.fbpart`;
   forgetHash(destPath);
+  const hwm = sizeBytes >= VIDEO_HWM_THRESHOLD ? COPY_HWM_VIDEO : Math.max(STREAM_CHUNK_BYTES, COPY_HWM_PHOTO);
 
   try {
     const srcHash = await new Promise<string>((resolve, reject) => {
-      const reader = fs.createReadStream(srcPath, { highWaterMark: STREAM_CHUNK_BYTES });
-      const writer = fs.createWriteStream(tmpDest, { highWaterMark: STREAM_CHUNK_BYTES });
+      const reader = fs.createReadStream(srcPath, { highWaterMark: hwm });
+      const writer = fs.createWriteStream(tmpDest, { highWaterMark: hwm });
 
       const cleanup = () => {
         signal.removeEventListener('abort', onAbort);
@@ -157,6 +165,7 @@ async function resolveDestination(
   file: FileEntry,
   preferred: string,
   policy: ConflictPolicy,
+  smartSkipExisting: boolean,
   claimed: Set<string>,
   signal: AbortSignal,
   onVerifyExisting: () => void,
@@ -170,7 +179,7 @@ async function resolveDestination(
       if (n > 1) claimed.add(samePath(candidate));
       return { action: 'copy', destPath: candidate, renamed: n > 1 };
     }
-    if (st.isFile() && st.size === file.sizeBytes) {
+    if (smartSkipExisting && st.isFile() && st.size === file.sizeBytes) {
       onVerifyExisting();
       const [src, dst] = await Promise.all([hashWithLedger(file.fullPath, signal), hashWithLedger(candidate, signal)]);
       if (src.hash === dst.hash) {
@@ -178,8 +187,10 @@ async function resolveDestination(
         return { action: 'resume', destPath: candidate };
       }
     }
-    // Đích khác nội dung
-    if (policy === 'overwrite' && st.isFile()) return { action: 'copy', destPath: candidate, renamed: n > 1 };
+    // Đích khác dung lượng (chép dở) hoặc khác nội dung:
+    if ((policy === 'overwrite' || (smartSkipExisting && st.size !== file.sizeBytes)) && st.isFile()) {
+      return { action: 'copy', destPath: candidate, renamed: n > 1 };
+    }
     if (policy === 'skip') return { action: 'skip', destPath: candidate };
     // keep-both: thử tên tiếp theo
   }
@@ -302,9 +313,9 @@ export async function runCopyAndVerify(
         });
 
         // Tự verify sau engine ngoài:
-        // - TeraCopy / FastCopy đã có cơ chế verify riêng => chỉ kiểm tra nhanh đủ file + đúng dung lượng (không đọc lại thẻ nhớ).
-        // - Các engine khác (Robocopy, rsync, ditto) => verify XXHash64 từng file.
-        const engineHasOwnVerify = requestedEngine === 'teracopy' || requestedEngine === 'fastcopy';
+        // - FastCopy đã truyền cờ /verify bắt buộc => chỉ kiểm tra đủ file + đúng dung lượng.
+        // - TeraCopy (không có cờ /Verify bắt buộc ở CLI), Robocopy, rsync, ditto => luôn verify XXHash64 từng file.
+        const engineHasOwnVerify = requestedEngine === 'fastcopy';
         let checkedBytes = 0;
         const verifyStartedAt = Date.now();
         for (const file of filesToCopy) {
@@ -376,131 +387,119 @@ export async function runCopyAndVerify(
       }
     }
 
-    // Built-in atomic streaming copy + Smart Resume + Pipelined XXHash64 verification (chạy gối đầu)
+    // Built-in atomic streaming copy + Smart Resume + Adaptive Concurrency XXHash64 verification
     const claimed = new Set<string>(Array.from(plan.preferredDest.values()).map(samePath));
-    let pendingVerify: Promise<void> | null = null;
-    let verifyError: unknown = null;
 
-    const drainPendingVerify = async () => {
-      if (pendingVerify) {
-        const current = pendingVerify;
-        pendingVerify = null;
-        await current;
-      }
-      if (verifyError) {
-        const err = verifyError;
-        verifyError = null;
-        throw err;
+    // v2.1.1: Adaptive Concurrency — 5 luồng 4MB cho ảnh RAW/JPG (<150MB) + 2 luồng 8MB cho video lớn (>=150MB)
+    const smallBatch: FileEntry[] = [];
+    const largeBatch: FileEntry[] = [];
+    for (const f of filesToCopy) {
+      if (f.sizeBytes >= LARGE_COPY_THRESHOLD) largeBatch.push(f);
+      else smallBatch.push(f);
+    }
+
+    const poolAbort = new AbortController();
+    const onExtAbort = () => poolAbort.abort();
+    if (signal.aborted) poolAbort.abort();
+    else signal.addEventListener('abort', onExtAbort, { once: true });
+    let firstPoolErr: unknown = null;
+
+    const processOneFile = async (file: FileEntry) => {
+      if (poolAbort.signal.aborted) throw cancelledError();
+      const decision = await resolveDestination(
+        file,
+        plan.preferredDest.get(file.fullPath)!,
+        policy,
+        req.smartSkipExisting !== false,
+        claimed,
+        poolAbort.signal,
+        () =>
+          emit({
+            status: 'verifying',
+            currentFile: `Kiểm tra file đã có (Resume): ${file.name}`,
+            filesCompleted,
+            totalFiles,
+            skippedFiles,
+            resumedFiles,
+            verifiedFiles,
+            bytesCopied,
+            totalBytes,
+            percent: calcPercent(bytesCopied, totalBytes),
+            speedMBs: calcSpeedMBs(bytesCopied, startedAt),
+          }),
+        () => {
+          ledgerHits += 1;
+        }
+      );
+
+      if (decision.action === 'resume') {
+        bytesCopied += file.sizeBytes;
+        resumedFiles += 1;
+        verifiedFiles += 1;
+        filesCompleted += 1;
+      } else if (decision.action === 'skip') {
+        bytesCopied += file.sizeBytes;
+        skippedConflicts += 1;
+        filesCompleted += 1;
+      } else {
+        if (decision.renamed) renamedFiles += 1;
+        const tempItem = await copyFileToTempAndHashSource(
+          file.fullPath,
+          decision.destPath,
+          file.mtimeMs,
+          file.sizeBytes,
+          poolAbort.signal,
+          (chunkBytes) => {
+            bytesCopied += chunkBytes;
+            const now = Date.now();
+            if (shouldEmit(now)) {
+              emit({
+                status: 'copying',
+                currentFile: file.name,
+                filesCompleted,
+                totalFiles,
+                skippedFiles,
+                resumedFiles,
+                verifiedFiles,
+                bytesCopied,
+                totalBytes,
+                percent: calcPercent(bytesCopied, totalBytes),
+                speedMBs: calcSpeedMBs(bytesCopied, startedAt, now),
+              });
+            }
+          }
+        );
+        await verifyAndPromoteTempFile(tempItem, poolAbort.signal);
+        verifiedFiles += 1;
+        filesCompleted += 1;
       }
     };
 
-    try {
-      for (const file of filesToCopy) {
-        if (signal.aborted) throw cancelledError();
-        if (verifyError) await drainPendingVerify();
-
-        const decision = await resolveDestination(
-          file,
-          plan.preferredDest.get(file.fullPath)!,
-          policy,
-          claimed,
-          signal,
-          () =>
-            emit({
-              status: 'verifying',
-              currentFile: `Kiểm tra file đã có (Resume): ${file.name}`,
-              filesCompleted,
-              totalFiles,
-              skippedFiles,
-              resumedFiles,
-              verifiedFiles,
-              bytesCopied,
-              totalBytes,
-              percent: calcPercent(bytesCopied, totalBytes),
-              speedMBs: calcSpeedMBs(bytesCopied, startedAt),
-            }),
-          () => {
-            ledgerHits += 1;
-          }
-        );
-
-        if (decision.action === 'resume') {
-          bytesCopied += file.sizeBytes;
-          resumedFiles += 1;
-          verifiedFiles += 1;
-          filesCompleted += 1;
-        } else if (decision.action === 'skip') {
-          bytesCopied += file.sizeBytes;
-          skippedConflicts += 1;
-          filesCompleted += 1;
-        } else {
-          if (decision.renamed) renamedFiles += 1;
-          const tempItem = await copyFileToTempAndHashSource(
-            file.fullPath,
-            decision.destPath,
-            file.mtimeMs,
-            signal,
-            (chunkBytes) => {
-              bytesCopied += chunkBytes;
-              const now = Date.now();
-              if (shouldEmit(now)) {
-                emit({
-                  status: 'copying',
-                  currentFile: file.name,
-                  filesCompleted,
-                  totalFiles,
-                  skippedFiles,
-                  resumedFiles,
-                  verifiedFiles,
-                  bytesCopied,
-                  totalBytes,
-                  percent: calcPercent(bytesCopied, totalBytes),
-                  speedMBs: calcSpeedMBs(bytesCopied, startedAt, now),
-                });
-              }
-            }
-          );
-
-          // Chờ file trước verify xong trước khi đưa file vừa chép vào luồng verify gối đầu
+    const runAdaptiveBatch = async (batch: FileEntry[], concurrency: number) => {
+      if (batch.length === 0 || firstPoolErr) return;
+      let cursor = 0;
+      const worker = async () => {
+        while (!poolAbort.signal.aborted && !firstPoolErr) {
+          const i = cursor++;
+          if (i >= batch.length) break;
           try {
-            await drainPendingVerify();
-          } catch (prevErr) {
-            await fsp.unlink(tempItem.tmpDest).catch(() => {});
-            throw prevErr;
+            await processOneFile(batch[i]);
+          } catch (err) {
+            if (!firstPoolErr) firstPoolErr = err;
+            poolAbort.abort();
+            return;
           }
-
-          pendingVerify = verifyAndPromoteTempFile(tempItem, signal)
-            .then(() => {
-              verifiedFiles += 1;
-              filesCompleted += 1;
-            })
-            .catch((err) => {
-              verifyError = err;
-            });
         }
-      }
+      };
+      await Promise.all(Array.from({ length: Math.min(concurrency, batch.length) }, () => worker()));
+    };
 
-      // Đợi file cuối cùng verify & đổi tên hoàn tất 100%
-      if (pendingVerify) {
-        emit({
-          status: 'verifying',
-          currentFile: 'Đang hoàn tất Verify XXHash64 file cuối...',
-          filesCompleted,
-          totalFiles,
-          skippedFiles,
-          resumedFiles,
-          verifiedFiles,
-          bytesCopied: totalBytes,
-          totalBytes,
-          percent: 99,
-          speedMBs: calcSpeedMBs(totalBytes, startedAt),
-        });
-      }
-      await drainPendingVerify();
-    } catch (loopErr) {
-      // Đảm bảo luồng verify nền dừng hẳn trước khi thoát (tránh file handle treo / .fbpart sót)
-      if (pendingVerify) await pendingVerify.catch(() => {});
-      throw loopErr;
+    try {
+      await runAdaptiveBatch(smallBatch, SMALL_COPY_CONCURRENCY);
+      await runAdaptiveBatch(largeBatch, LARGE_COPY_CONCURRENCY);
+      if (firstPoolErr) throw firstPoolErr;
+    } finally {
+      signal.removeEventListener('abort', onExtAbort);
     }
 
     const notes = [

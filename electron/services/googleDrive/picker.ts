@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import http from 'node:http';
 import type { DrivePickResult } from '../../shared/types';
 import { getAuthorizedOAuthClient } from './auth';
@@ -19,7 +20,7 @@ export function cancelDrivePick(): boolean {
 
 function pickerPage(opts: { token: string; apiKey: string; appId: string; startFolderId?: string; nonce: string }) {
   const cfg = JSON.stringify(opts).replace(/</g, '\\u003c');
-  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>TAHY Media – Chọn thư mục Google Drive</title>
+  return `<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>TAHY MEDIA – Chọn thư mục Google Drive</title>
 <style>body{margin:0;font-family:system-ui,sans-serif;background:#121215;color:#f4f4f5;display:flex;align-items:center;justify-content:center;height:100vh;text-align:center}
 .b{max-width:520px;padding:24px}h2{margin:0 0 8px}p{color:#a1a1aa}.ok{color:#10b981}.err{color:#f87171}button{margin-top:12px;padding:8px 16px;border-radius:6px;border:0;background:#2563eb;color:#fff;font-weight:600;cursor:pointer}</style>
 </head><body><div class="b"><h2 id="t">Đang mở bảng chọn thư mục của Google…</h2><p id="m">Chọn thư mục sẽ up file lên, rồi bấm <b>Select</b>.</p><button id="again" hidden>Mở lại bảng chọn</button></div>
@@ -38,10 +39,10 @@ function show(){
   views.push(fv('Bộ nhớ dùng chung').setEnableDrives(true));
   const pb=new g.PickerBuilder();views.forEach(function(v){pb.addView(v);});
   pb.setOAuthToken(C.token).setDeveloperKey(C.apiKey).setAppId(C.appId)
-    .enableFeature(g.Feature.SUPPORT_DRIVES).setTitle('TAHY Media – chọn thư mục để up file')
+    .enableFeature(g.Feature.SUPPORT_DRIVES).setTitle('TAHY MEDIA – chọn thư mục để up file')
     .setLocale('vi')
     .setCallback(function(d){
-      if(d.action===g.Action.PICKED){const doc=d.docs[0];t.textContent='✅ Đã chọn "'+doc.name+'"';t.className='ok';m.textContent='Anh có thể đóng tab này và quay lại TAHY Media.';again.hidden=true;send({ok:true,id:doc.id,name:doc.name});}
+      if(d.action===g.Action.PICKED){const doc=d.docs[0];t.textContent='✅ Đã chọn "'+doc.name+'"';t.className='ok';m.textContent='Anh có thể đóng tab này và quay lại TAHY MEDIA.';again.hidden=true;send({ok:true,id:doc.id,name:doc.name});}
       else if(d.action===g.Action.CANCEL){t.textContent='Đã đóng bảng chọn';m.textContent='Chưa chọn thư mục nào.';again.hidden=false;}
     }).build().setVisible(true);
 }
@@ -76,7 +77,7 @@ export async function pickDriveFolder(
   if (!token) return { ok: false, error: 'Không lấy được phiên Google — đăng nhập lại.' };
 
   cancelPending?.();
-  const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const nonce = crypto.randomBytes(16).toString('hex');
   const safeStart = startFolderId && /^[\w-]{10,}$/.test(startFolderId) ? startFolderId : undefined;
 
   return new Promise<DrivePickResult>((resolve) => {

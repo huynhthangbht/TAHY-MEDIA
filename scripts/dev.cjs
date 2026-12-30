@@ -60,7 +60,7 @@ function killTree(child) {
 
 async function main() {
   // 1. Build Electron TypeScript directly via node (safe with spaces in folder paths)
-  console.log('[FrameBackup] Building Electron main process...');
+  console.log('[TAHY MEDIA] Building Electron main process...');
   const tscJs = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
   execFileSync(process.execPath, [tscJs, '-p', 'tsconfig.electron.json'], {
     cwd: ROOT,
@@ -70,7 +70,7 @@ async function main() {
   // 2. Automatically pick a free port (avoids EADDRINUSE if 5173 is busy)
   const port = await findFreePort(5173);
   const devUrl = `http://127.0.0.1:${port}`;
-  console.log(`[FrameBackup] Starting Vite dev server on ${devUrl}...`);
+  console.log(`[TAHY MEDIA] Starting Vite dev server on ${devUrl}...`);
 
   const viteJs = path.join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js');
   const viteProc = spawn(process.execPath, [viteJs, '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
@@ -95,13 +95,13 @@ async function main() {
 
   viteProc.on('exit', (code) => {
     if (!cleanedUp) {
-      console.error(`[FrameBackup] Vite exited unexpectedly with code ${code}`);
+      console.error(`[TAHY MEDIA] Vite exited unexpectedly with code ${code}`);
       cleanup(code ?? 1);
     }
   });
 
   await waitForHttp(devUrl);
-  console.log('[FrameBackup] Launching Electron window...');
+  console.log('[TAHY MEDIA] Launching Electron window...');
 
   const electronExe = require('electron');
   electronProc = spawn(electronExe, ['.'], {
@@ -116,6 +116,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error('[FrameBackup] Dev launcher error:', err);
+  console.error('[TAHY MEDIA] Dev launcher error:', err);
   process.exit(1);
 });

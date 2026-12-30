@@ -35,7 +35,7 @@ interface ExplorerListOptions {
   onCommand?: (cmd: ListCommand, targets: string[], focused: FileEntry | null) => void;
 }
 
-export type ListCommand = 'copy' | 'paste' | 'newFolder' | 'rename' | 'properties' | 'refresh' | 'back' | 'forward';
+export type ListCommand = 'copy' | 'paste' | 'newFolder' | 'rename' | 'trash' | 'properties' | 'refresh' | 'back' | 'forward';
 
 interface MarqueeRect {
   left: number;
@@ -212,6 +212,7 @@ export function useExplorerList({
     else if (mod && key === 'c' && sel.selected.size > 0) run('copy');
     else if (mod && key === 'v') run('paste');
     else if (e.key === 'F2') run('rename');
+    else if ((e.key === 'Delete' || (e.metaKey && e.key === 'Backspace')) && sel.selected.size > 0) run('trash');
     else if (e.key === 'F5') run('refresh');
     else if (e.key === 'Enter' && e.altKey) run('properties');
     else if (e.key === 'ArrowLeft' && e.altKey) run('back');

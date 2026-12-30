@@ -29,7 +29,12 @@ export interface WorkspaceMenuParams {
   pasteInto: (col: WorkspaceColumnId) => void;
   openNewFolder: (col: WorkspaceColumnId) => void;
   openRename: (col: WorkspaceColumnId, file: FileEntry) => void;
+  onTrash: (col: 'd1' | 'd2', paths: string[]) => void;
   openProperties: (fullPath: string) => void;
+  /** true khi đang ở tab DRIVE (chỉ kích hoạt Copy & Paste lên Google Drive trong tab DRIVE). */
+  isDriveMode?: boolean;
+  drivePasteCount?: number;
+  onPasteToDrive?: () => void;
 }
 
 /** Tạo toàn bộ menu chuột phải (tệp/thư mục + cột Google Drive) cho 1 khu vực thẻ. */
@@ -87,9 +92,13 @@ export function createWorkspaceMenus(p: WorkspaceMenuParams) {
     },
     copyPaths: copyPathsToClipboard,
     copyItems: (paths) => p.copyToClip('d1', paths),
+    copyItemsLabel: p.isDriveMode
+      ? (n) => (n > 1 ? `Copy ${n} mục để dán lên Drive` : 'Copy để dán lên Drive')
+      : undefined,
     paste: { ...p.pasteLabel('d1'), run: () => p.pasteInto('d1') },
     newFolder: p.drive1View ? () => p.openNewFolder('d1') : undefined,
     rename: (f) => p.openRename('d1', f),
+    trash: (paths) => p.onTrash('d1', paths),
     properties: p.openProperties,
   };
 
@@ -108,6 +117,7 @@ export function createWorkspaceMenus(p: WorkspaceMenuParams) {
     paste: { ...p.pasteLabel('d2'), run: () => p.pasteInto('d2') },
     newFolder: p.drive2View ? () => p.openNewFolder('d2') : undefined,
     rename: (f) => p.openRename('d2', f),
+    trash: (paths) => p.onTrash('d2', paths),
     properties: p.openProperties,
   };
 
@@ -115,8 +125,25 @@ export function createWorkspaceMenus(p: WorkspaceMenuParams) {
     const api = window.frameBackup;
     const link = shared.driveLink.trim();
     const signedIn = shared.driveAuth.signedIn;
-    return [
-      { label: 'Refresh', hint: 'F5', disabled: !link || !signedIn, onSelect: () => void shared.checkDriveLink(link, false) },
+    const isMac = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform);
+    const items: ContextMenuItem[] = [];
+    if (p.isDriveMode && p.drivePasteCount && p.drivePasteCount > 0 && p.onPasteToDrive) {
+      const pasteFn = p.onPasteToDrive;
+      items.push({
+        label: `📋 Dán (Upload ${p.drivePasteCount} mục vào thư mục này)`,
+        hint: isMac ? '⌘V' : 'Ctrl+V',
+        disabled: busy || !signedIn || !link,
+        onSelect: pasteFn,
+      });
+    }
+    items.push(
+      {
+        label: 'Refresh',
+        hint: 'F5',
+        separatorBefore: items.length > 0,
+        disabled: !link || !signedIn,
+        onSelect: () => void shared.checkDriveLink(link, false),
+      },
       { label: 'Open folder in browser', disabled: !link, onSelect: () => void api?.openExternalUrl(link) },
       {
         label: 'Copy folder link',
@@ -145,8 +172,9 @@ export function createWorkspaceMenus(p: WorkspaceMenuParams) {
             showToast('Đã đăng xuất Google Drive.');
             void shared.reloadSystem();
           }),
-      },
-    ];
+      }
+    );
+    return items;
   };
 
   return { cardMenuActions, drive1MenuActions, drive2MenuActions, buildDriveColumnMenu };

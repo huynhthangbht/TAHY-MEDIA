@@ -79,7 +79,7 @@ export function HistoryModal({ open, onClose, items, onClearHistory }: HistoryMo
                       {item.driveUploaded && item.driveWebLink ? (
                         <button
                           onClick={() => window.frameBackup?.openExternalUrl(item.driveWebLink!)}
-                          className="inline-flex items-center gap-1 text-purple-300 hover:text-purple-200 hover:underline font-medium"
+                          className="inline-flex items-center gap-1 text-orange-300 hover:text-orange-200 hover:underline font-medium"
                         >
                           Mở Link Drive <ExternalLink className="w-3 h-3" />
                         </button>

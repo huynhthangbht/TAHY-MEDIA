@@ -1,6 +1,7 @@
 import { BrowserWindow } from 'electron';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { samePathCase } from '../lib/fsUtils';
 import { formatDateTime, formatDisplayDate } from '../shared/dates';
 import { formatBytes } from '../shared/format';
 import { MEDIA_KIND_LABELS, statsOf } from '../shared/report';
@@ -22,7 +23,7 @@ import { getShowLedger, recordDriveUpload } from './verifyLedger';
 export const REPORT_TXT_NAME = '_00_BACKUP_REPORT.txt';
 export const REPORT_PDF_NAME = '_00_BACKUP_REPORT.pdf';
 
-const sameKey = (p: string) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p);
+const sameKey = samePathCase;
 
 async function scanOrNull(dir: string | undefined): Promise<FileEntry[] | null> {
   if (!dir) return null;
@@ -194,7 +195,10 @@ function analyse(
     const isPartialSelection = Boolean(req.selectedUploadOnly);
     const expectedForDrive = isPartialSelection ? files : d1.files;
     const full = isPartialSelection ? files > 0 : files >= d1.files;
-    const stats: LocationStats = !isPartialSelection && full ? { ...d1 } : { files, bytes: dr.bytes ?? 0, byType: { ...d1.byType } };
+    const stats: LocationStats =
+      !isPartialSelection && full
+        ? { ...d1 }
+        : { files, bytes: dr.bytes ?? 0, byType: dr.byType ? { ...dr.byType } : { ...d1.byType } };
     if (!full) {
       driveBox = {
         key: 'drive',
@@ -350,7 +354,7 @@ code{font-family:Consolas,ui-monospace,Menlo,monospace;font-size:.92em;word-brea
 .foot{margin-top:24px;color:var(--muted);font-size:14px;border-top:1px solid var(--line);padding-top:10px}
 @media (max-width:720px){.grid{grid-template-columns:1fr 1fr}.shots{grid-template-columns:1fr}.head h1{font-size:24px}}
 </style></head><body><div class="paper">
-<div class="head"><div><h1>${esc(req.projectName)}</h1><div class="sub">${esc(sub)}</div></div><div class="brand">FrameBackup<br>Báo cáo sao lưu</div></div>
+<div class="head"><div><h1>${esc(req.projectName)}</h1><div class="sub">${esc(sub)}</div></div><div class="brand">TAHY MEDIA<br>Báo cáo sao lưu</div></div>
 <div class="verdict ${a.verdict}">${esc(a.headline)}<small>${esc(a.subline)}</small></div>
 <div class="grid">${tiles}</div>
 <h2>Số file theo loại</h2>
@@ -359,7 +363,7 @@ code{font-family:Consolas,ui-monospace,Menlo,monospace;font-size:.92em;word-brea
 <div class="shots">${shot(req.firstShot, 'Shot đầu')}${shot(req.lastShot, 'Shot cuối')}</div>
 ${notes.length ? `<h2>Ghi chú</h2><ul class="notes">${notes.map((n) => `<li>${esc(n)}</li>`).join('')}</ul>` : ''}
 ${pathRows ? `<h2>Vị trí lưu</h2><table class="paths"><tbody>${pathRows}</tbody></table>` : ''}
-<div class="foot">“Verify” = FrameBackup tự so mã XXHash64 (ổ cứng) hoặc MD5 (Google Drive) của từng file với bản gốc. File báo cáo và 2 ảnh thumbnail không tính vào số file.</div>
+<div class="foot">“Verify” = TAHY MEDIA tự so mã XXHash64 (ổ cứng) hoặc MD5 (Google Drive) của từng file với bản gốc. File báo cáo và 2 ảnh thumbnail không tính vào số file.</div>
 </div></body></html>`;
 }
 
@@ -369,7 +373,7 @@ function renderText(req: BuildReportRequest, a: Analysis, generatedAt: number, n
   const val = (b: ReportBox, k?: keyof LocationStats['byType']) => (b.stats ? String(k ? b.stats.byType[k] : b.stats.files) : '—');
   const out: string[] = [
     line,
-    '  BÁO CÁO SAO LƯU – FRAMEBACKUP',
+    '  BÁO CÁO SAO LƯU – TAHY MEDIA',
     `  Show      : ${req.projectName}`,
     `  Ngày quay : ${req.shootDate ? formatDisplayDate(req.shootDate) : '—'}        Lập lúc: ${formatDateTime(generatedAt)}`,
     line,

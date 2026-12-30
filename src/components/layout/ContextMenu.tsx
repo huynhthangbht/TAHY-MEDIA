@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 export interface ContextMenuItem {
   label: string;
@@ -11,6 +12,8 @@ export interface ContextMenuItem {
   checked?: boolean;
   /** Tiêu đề nhóm (không bấm được). */
   heading?: boolean;
+  /** Tô màu cảnh báo đỏ (vd. Xóa vào Thùng rác). */
+  danger?: boolean;
   onSelect: () => void;
 }
 
@@ -20,20 +23,26 @@ export interface ContextMenuState {
   items: ContextMenuItem[];
 }
 
-/** Menu chuột phải kiểu Explorer: đóng khi click ra ngoài, Esc, cuộn hoặc đổi kích thước cửa sổ. */
+/**
+ * Menu chuột phải kiểu Explorer — render qua Portal trực tiếp vào document.body (position: fixed; z-index: 9999)
+ * để không bao giờ bị lệch tọa độ khi nằm trong container có CSS `contain: content` hoặc `transform`.
+ */
 export function ContextMenu({ menu, onClose }: { menu: ContextMenuState | null; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 
-  // Giữ menu trong màn hình (như Explorer lật menu lên/trái khi sát mép)
   useLayoutEffect(() => {
     if (!menu || !ref.current) {
       setPos(null);
       return;
     }
     const { width, height } = ref.current.getBoundingClientRect();
-    const left = Math.max(4, Math.min(menu.x, window.innerWidth - width - 4));
-    const top = menu.y + height > window.innerHeight - 4 ? Math.max(4, menu.y - height) : menu.y;
+    const pad = 8;
+    const left = Math.max(pad, Math.min(menu.x, window.innerWidth - width - pad));
+    const top =
+      menu.y + height > window.innerHeight - pad
+        ? Math.max(pad, Math.min(menu.y - height, window.innerHeight - height - pad))
+        : Math.max(pad, menu.y);
     setPos({ left, top });
   }, [menu]);
 
@@ -61,12 +70,18 @@ export function ContextMenu({ menu, onClose }: { menu: ContextMenuState | null; 
 
   if (!menu) return null;
   const hasChecks = menu.items.some((i) => i.checked !== undefined);
-  return (
+  const node = (
     <div
       ref={ref}
       role="menu"
-      style={{ left: pos?.left ?? menu.x, top: pos?.top ?? menu.y, visibility: pos ? 'visible' : 'hidden' }}
-      className="fixed z-[100] min-w-[220px] py-1 rounded-md bg-[#232329] border border-[#3a3a46] shadow-2xl shadow-black/60 text-[12px] text-zinc-200"
+      style={{
+        position: 'fixed',
+        left: pos?.left ?? menu.x,
+        top: pos?.top ?? menu.y,
+        visibility: pos ? 'visible' : 'hidden',
+        zIndex: 9999,
+      }}
+      className="min-w-[230px] max-h-[82vh] overflow-y-auto py-1.5 rounded-xl bg-[#18181c] border border-white/[0.12] shadow-2xl shadow-black/80 text-[12.5px] text-zinc-200"
       onContextMenu={(e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -76,28 +91,34 @@ export function ContextMenu({ menu, onClose }: { menu: ContextMenuState | null; 
     >
       {menu.items.map((item, i) => (
         <div key={`${item.label}-${i}`}>
-          {item.separatorBefore && <div className="my-1 border-t border-[#3a3a46]" />}
+          {item.separatorBefore && <div className="my-1 border-t border-white/[0.08]" />}
           {item.heading ? (
-            <div className="px-3 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wide text-zinc-500">{item.label}</div>
+            <div className="px-3 pt-1 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500">{item.label}</div>
           ) : (
-          <button
-            role="menuitem"
-            disabled={item.disabled}
-            onClick={() => {
-              onClose();
-              item.onSelect();
-            }}
-            className="w-full flex items-center justify-between gap-6 px-3 py-1.5 text-left hover:bg-blue-600/40 disabled:opacity-40 disabled:hover:bg-transparent"
-          >
-            <span className="flex items-center gap-2">
-              {hasChecks && <span className="w-3 text-blue-300 text-[11px]">{item.checked ? '✓' : ''}</span>}
-              {item.label}
-            </span>
-            {item.hint && <span className="text-[10.5px] text-zinc-500">{item.hint}</span>}
-          </button>
+            <button
+              role="menuitem"
+              disabled={item.disabled}
+              onClick={() => {
+                onClose();
+                item.onSelect();
+              }}
+              className={`w-full flex items-center justify-between gap-6 px-3 py-1.5 text-left transition disabled:opacity-40 disabled:hover:bg-transparent ${
+                item.danger
+                  ? 'text-red-400 hover:bg-red-500/20 hover:text-red-200 font-semibold'
+                  : 'hover:bg-[#F05A1A]/25 hover:text-white'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                {hasChecks && <span className="w-3 text-orange-400 text-[11px] font-bold">{item.checked ? '✓' : ''}</span>}
+                {item.label}
+              </span>
+              {item.hint && <span className="text-[10.5px] text-zinc-500">{item.hint}</span>}
+            </button>
           )}
         </div>
       ))}
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(node, document.body) : node;
 }

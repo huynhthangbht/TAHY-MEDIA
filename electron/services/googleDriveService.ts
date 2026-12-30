@@ -20,6 +20,10 @@ export type {
   DriveFolderCheckResult,
   DriveLinkInspectRequest,
   DriveLinkInspectResult,
+  DriveQueueDirection,
+  DriveQueueFileItem,
+  DriveQueueItemStatus,
+  DriveQueueSnapshot,
   DriveRemoteFile,
   DriveToDriveCopyRequest,
   DriveTransferProgressEvent,
@@ -30,8 +34,18 @@ export type {
   DriveUploadSummary,
 } from '../shared/types';
 export { addDriveAccountProfile, importOAuthCredentials, initGoogleDriveStorage, removeCustomClient, removeDriveAccountProfile, renameDriveAccountProfile } from './googleDrive/storage';
-export { cancelGoogleSignIn, getDriveAuthStatus, listAllDriveAuthStatuses, signInGoogleDrive, signOutGoogleDrive } from './googleDrive/auth';
-export { checkDriveFolderAccess, shareDriveItem } from './googleDrive/folders';
+export { cancelGoogleSignIn, exportDriveOAuthForCloud, getDriveAuthStatus, listAllDriveAuthStatuses, signInGoogleDrive, signOutGoogleDrive } from './googleDrive/auth';
+export { checkDriveFolderAccess, createDriveFolder, listDriveFolders, renameDriveItem, searchDriveFolders, setDriveStarred, shareDriveItem, trashDriveItems } from './googleDrive/folders';
 export { cancelDrivePick, pickDriveFolder } from './googleDrive/picker';
-export { cancelDriveUpload, pauseDriveUpload, uploadProjectToDrive } from './googleDrive/upload';
+export { cancelDriveUpload, discardPendingUploadCheckpoint, listPendingUploadCheckpoints, pauseDriveUpload, uploadProjectToDrive } from './googleDrive/upload';
 export { cancelDriveTransfer, copyDriveToDrive, downloadDriveToLocal, inspectDriveLink } from './googleDrive/transfer';
+export { checkDriveToDriveConflicts, checkDriveUploadConflicts } from './googleDrive/conflicts';
+export {
+  buildDriveQueueSnapshot,
+  cancelDriveQueueItem,
+  clearCompletedDriveQueue,
+  retryDriveQueueErrors,
+  setDriveQueueBroadcaster,
+  setDriveQueueMaxConcurrency,
+  setDriveQueuePaused,
+} from './googleDrive/driveQueueTracker';

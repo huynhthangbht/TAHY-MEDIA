@@ -1,54 +1,50 @@
-# TAHY Media — Video & Photo Backup, Multi-Drive, RAW Culling & Delog
+# TAHY MEDIA — Studio Backup 3-2-1, AI RAW Culling, Multi-Drive & Client Gallery
 
-[![GitHub](https://img.shields.io/badge/GitHub-FrameBackup-181717?logo=github)](https://github.com/quangdung94-coder/FrameBackup)
-[![Version v1.0.0](https://img.shields.io/badge/Release-v1.0.0%20(Win%20%2B%20macOS%20arm64)-10b981)](https://github.com/quangdung94-coder/FrameBackup/releases/tag/v1.0.0)
+[![Version v2.5.29](https://img.shields.io/badge/Release-v2.5.29%20(macOS%20arm64%20%2B%20Win)-F05A1A)](#)
 
-Ứng dụng Desktop đa nền tảng (**Windows x64 & macOS Apple Silicon `arm64`**) quản lý và tự động hóa quy trình sao lưu dữ liệu quay phim/chụp ảnh theo luồng **4 cột liên thông**:
+Ứng dụng Desktop chuẩn studio chuyên nghiệp (**macOS Apple Silicon `arm64` & Windows x64**, Electron + React + TypeScript + Cloudflare Worker `tahy-album-cloud`), quản lý trọn bộ quy trình sản xuất ảnh & video qua **4 tab chính**:
 
-> **`① Thẻ nhớ (Nguồn)` ➔ `② Ổ 1 (Làm việc)` ➔ `③ Ổ 2 (Sao lưu)` ➔ `④ Google Drive (Cloud)`**
-
----
-
-## Tính năng Cốt lõi (v1.4.0)
-
-1. **Giao diện 4 Cột kiểu Explorer + Nhiều thẻ song song**:
-   - Điều hướng đầy đủ (`Lùi / Tiến / Lên`, thanh địa chỉ sổ thư mục con, cây thư mục, menu chuột phải tiếng Anh, quét chọn chuột, `Ctrl+C / Ctrl+V / F2 / F5`).
-   - 5 kiểu xem (`Large icons`, `Medium icons`, `Tiles`, `List`, `Details`), thumbnail ảnh/video, cột Duration, nhóm theo Ngày/Loại/Máy quay, lọc máy quay, khung xem trước (Preview pane).
-   - Tự nhận thẻ nhớ / ổ cứng khi cắm hoặc rút; hỗ trợ mở nhiều tab thẻ chạy **Song song** hoặc **Xếp hàng** kèm cảnh báo ghi chung HDD và cảnh báo ổ đám mây ảo (OneDrive, Drive, Dropbox, iCloud, Box).
-2. **Cảnh báo Lệch ngày (Date Guard) & An toàn Dữ liệu**:
-   - Đọc ngày quay/chụp gốc (`EXIF DateTimeOriginal`, `mvhd/QuickTime`, `mtime`) chạy ngầm + cache (`shot-date-cache.json`).
-   - Hỗ trợ **Quay xuyên đêm (00:00–04:00)**, **Smart Sidecar XML** (kể cả `.XML` in hoa), chống ghi đè file trùng tên, kiểm tra dung lượng trước khi chép, Verify **XXHash64** (kể cả sau TeraCopy / FastCopy / rsync) và sổ verify (`verify-ledger.json`).
-3. **Google Drive API v3 (`drive.file` + Google Picker) — Upload tốc độ cao**:
-   - Đăng nhập 1 chạm (OAuth 2.0 + PKCE + chọn trình duyệt), cấp quyền thư mục qua **Google Picker** (không còn màn hình "chưa xác minh").
-   - **Resumable Upload 32 MB / 64 MB, 3 luồng song song**, tự đối chiếu **MD5**, tự retry khi rớt mạng/rate-limit.
-   - Hỗ trợ **`Ổ 1 ➔ Drive`**, **`Ổ 2 ➔ Drive`** (cả thư mục hoặc chọn/kéo file lẻ) với công tắc **`Có nén | Không nén`** (`7zip-bin` Zip Store / 7z).
-4. **Báo cáo PDF/TXT + 2 Thumbnail & Night Mode**:
-   - Tự động trích xuất Thumbnail **Shot đầu tiên & Shot cuối cùng**, xuất **`_00_BACKUP_REPORT.pdf`**, **`_00_BACKUP_REPORT.txt`** và 2 ảnh thumbnail ngay đầu thư mục Drive.
-   - Giữ máy thức (**Prevent Sleep**) và tự động **Sleep / Shutdown** khi tất cả các thẻ xong an toàn (đếm ngược tùy chỉnh 1–120 phút).
+> **`COPY (Backup 3-2-1 & Delog)` · `LỌC ẢNH (AI RAW Culling)` · `DRIVE (Multi-Drive Transfer)` · `GỬI KHÁCH (Cloud 24/7 & Video)`**
 
 ---
 
-## Tài liệu & Lệnh phát triển
+## Tính năng Cốt lõi (`v2.5.29`)
 
-- [ARCHITECTURE.md](./ARCHITECTURE.md) — Kiến trúc kỹ thuật chi tiết và tổ chức module.
-- [ROADMAP.md](./ROADMAP.md) — Lộ trình triển khai các giai đoạn.
-- [CLAUDE.md](./CLAUDE.md) & [AGENTS.md](./AGENTS.md) — Hướng dẫn dành cho AI coding agents.
+1. **Tab `COPY` — Backup 3-2-1 chuẩn studio & Delog S-Log3:**
+   - Luồng 4 cột liên thông (`Thẻ nhớ` → `Ổ 1` → `Ổ 2` → `Google Drive`), hỗ trợ nhiều thẻ chạy Song song / Xếp hàng.
+   - Verify **XXHash64** từng file (`verify-ledger.json`), Smart Copy (tự bỏ qua file đã chép), ghi tạm nguyên tử `.fbpart`, không bao giờ sửa/xóa thẻ nguồn.
+   - Tự động nhận diện clip Sony S-Log3 / S-Gamut3.Cine, áp `.cube` LUT cho thumbnail & xuất hàng loạt Proxy MP4 (`00_DELOG`).
+   - Báo cáo `_00_BACKUP_REPORT.pdf` + `.txt` + 2 thumbnail đầu/cuối, Prevent Sleep & Auto Sleep/Shutdown.
+
+2. **Tab `LỌC ẢNH` — AI RAW Culling chuẩn Photo Mechanic:**
+   - Trích xuất Embedded JPEG `1616×1080` siêu tốc cho Sony `.ARW` & các định dạng RAW, kết hợp Retina `<canvas>` Loupe 0ms nháy đen & Full-Res `7008×4672` khi Zoom.
+   - AI offline 100% qua **Apple Vision Native (`tahy-vision-cli`)** & **MediaPipe**: nhận diện khuôn mặt, nhắm mắt, out nét, nhóm cảnh tương tự, `★ AI chọn / AI đề xuất`, điểm lấy nét AF Sony, lọc EXIF thiết bị, đồng bộ màu `.xmp` Lightroom.
+   - Hỗ trợ lọc ảnh trực tiếp từ **SSD cục bộ** hoặc **Google Drive**.
+
+3. **Tab `DRIVE` — Multi-Drive Dual-Pane & Hàng đợi thông minh:**
+   - Không giới hạn tài khoản Google Drive (OAuth 2.0 + PKCE), hỗ trợ duyệt `My Drive`, `Được chia sẻ`, `Đánh dấu sao` với phân trang đủ 100% file/thư mục.
+   - Giao diện 2 khung `AirExplorerDualPane` (Local ↔ Drive, Drive ↔ Drive), nén ảnh/video trước khi upload không đụng file gốc (`uploadCompressor.ts`), hộp thoại xử lý trùng tên (`conflicts.ts`), bảng `Hàng đợi` tạm dừng/hủy từng file.
+   - Báo cáo Telegram chi tiết mọi tác vụ Drive; xóa trên Drive chỉ chuyển vào Thùng rác (`trashed: true`).
+
+4. **Tab `GỬI KHÁCH` — Web Khách Hàng Cloud 24/7 & Video Delivery:**
+   - Deploy **Cloudflare Worker (`tahy-album-cloud`) + KV** chạy 24/7 ngay cả khi tắt máy Mac (`https://album.tahymedia.com/<slug>`), kèm Local Tunnel dự phòng cho album SSD.
+   - Hỗ trợ **Hình ảnh** (Justified Grid tải sẵn 100%, Full-Size Zoom, Quét khuôn mặt tìm ảnh, Chọn ảnh 1 chạm gửi Telegram, tải gốc) và **Video** (tab `Video Thành Phẩm` ghi chú timestamp + tab `Source Gốc` áp LUT S-Log3 & chọn tải thư mục).
+   - Tự động gắn nhận diện thương hiệu (`TAHY MEDIA` / `TAHY WEDDING` / `TAHY STUDIO` / Custom Logo) và xuất ảnh QR Code độ phân giải cao.
+
+5. **Mobile Remote (`port 3847`):**
+   - Điều khiển & lọc ảnh trực tiếp trên iPhone/iPad với bảo mật PIN + Token/Cookie, thanh trượt 60fps.
+
+---
+
+## Lệnh phát triển & Kiểm chứng
 
 ```bash
 npm run dev          # Chạy Vite + Electron dev
 npm run typecheck    # Kiểm tra TypeScript (renderer + electron)
 npm test             # Chạy bộ unit test (Vitest)
 npm run build        # Build production (dist/ + dist-electron/)
-npm run dist:win     # Đóng gói Windows .exe
 npm run dist:mac     # Đóng gói macOS .dmg (arm64)
+npm run dist:win     # Đóng gói Windows .exe (x64)
 ```
 
----
-
-## Tính năng chính bản v1.0.0 (TAHY Media)
-- **Tải & Copy từ link Google Drive bất kỳ** (không nén về máy, hoặc copy thẳng sang Drive không tốn ổ cứng).
-- **Không giới hạn tài khoản Google Drive** + sao lưu **Drive ↔ Drive** trực tiếp (server-side copy / RAM stream).
-- **Share link & bật/tắt quyền xem** trực tiếp trong app (`Ai có liên kết đều xem được` / theo email).
-- **Pause / Resume & lưu phiên Resumable Upload** (`drive-upload-sessions.json`) + **Huy hiệu "An toàn để format thẻ" (3-2-1)**.
-- **Lọc ảnh RAW siêu mượt** (trích xuất preview JPEG lớn nhúng sẵn, phím tắt kiểu Lightroom, tự ghi `.xmp` sidecar & copy `01_SELECTS`).
-- **Sony S-Log3 / S-Gamut3.Cine Delog LUT (`.cube`)** cho Thumbnail báo cáo & xuất hàng loạt Proxy MP4 nhẹ (`00_PROXY`).
+Xem thêm: [ARCHITECTURE.md](./ARCHITECTURE.md) · [ROADMAP.md](./ROADMAP.md) · [CLAUDE.md](./CLAUDE.md) · [AGENTS.md](./AGENTS.md).

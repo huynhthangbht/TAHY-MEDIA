@@ -23,15 +23,10 @@ export function setPreventSleep(enabled: boolean): boolean {
 
 /** Tắt chống Sleep trước khi Sleep/Shutdown máy. */
 export function releasePreventSleep(): void {
-  if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
-    powerSaveBlocker.stop(powerSaveId);
-    powerSaveId = null;
-  }
+  setPreventSleep(false);
 }
 
-/** Dọn dẹp khi đóng app (giữ nguyên hành vi cũ: không reset id). */
+/** Dọn dẹp khi đóng app. */
 export function stopPreventSleepOnQuit(): void {
-  if (powerSaveId !== null && powerSaveBlocker.isStarted(powerSaveId)) {
-    powerSaveBlocker.stop(powerSaveId);
-  }
+  setPreventSleep(false);
 }

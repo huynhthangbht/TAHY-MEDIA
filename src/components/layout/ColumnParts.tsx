@@ -7,7 +7,7 @@ export function ExpandButton({ expanded, onClick }: { expanded: boolean; onClick
   return (
     <button
       onClick={onClick}
-      className="p-1 rounded bg-[#23232a] hover:bg-[#2e2e38] text-zinc-400 hover:text-white"
+      className="p-1 rounded-lg bg-[#18181c] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-400 hover:text-white transition"
       title="Phóng to / Thu đều cột"
     >
       {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
@@ -31,10 +31,10 @@ interface ColumnHeaderProps {
 export function ColumnHeader({ index, title, tone, expanded, onToggleExpand, actions, children }: ColumnHeaderProps) {
   const expandBtn = <ExpandButton expanded={expanded} onClick={onToggleExpand} />;
   return (
-    <div className="p-2 bg-[#141418] border-b border-[#2b2b34] space-y-1.5">
-      <div className="flex items-center justify-between gap-1">
-        <div className="flex items-center gap-1.5 font-bold text-xs">
-          <span className={`w-5 h-5 rounded ${TONE_BADGE[tone]} flex items-center justify-center text-[11px]`}>
+    <div className="px-3 py-2.5 bg-white/[0.02] border-b border-white/[0.06] space-y-1.5">
+      <div className="flex items-center justify-between gap-1.5">
+        <div className="flex items-center gap-2 font-bold text-xs text-zinc-100 tracking-wide">
+          <span className={`w-5 h-5 rounded-md ${TONE_BADGE[tone]} flex items-center justify-center text-[11px]`}>
             {index}
           </span>
           <span>{title}</span>
@@ -67,11 +67,11 @@ export function DriveUsageRow({
 }) {
   return (
     <div className="flex items-center gap-2 text-[10.5px]">
-      <span className={insufficient ? 'text-red-400 font-bold' : 'text-zinc-400 truncate'}>{text}</span>
-      <div className="flex-1 h-1 bg-[#272730] rounded-full overflow-hidden">
+      <span className={insufficient ? 'text-red-400 font-bold truncate' : 'text-zinc-400 truncate'}>{text}</span>
+      <div className="flex-1 h-1.5 bg-white/[0.06] rounded-full overflow-hidden min-w-[36px]">
         <div
           className={`h-full rounded-full ${insufficient ? 'bg-red-500' : TONE_BAR[tone]}`}
-          style={{ width: `${usedPercent}%` }}
+          style={{ width: `${Math.min(100, Math.max(0, usedPercent))}%` }}
         />
       </div>
     </div>
@@ -80,13 +80,13 @@ export function DriveUsageRow({
 
 /** Thanh điều hướng đường dẫn. */
 export function NavBar({ children }: { children: ReactNode }) {
-  return <div className="p-1.5 bg-[#1b1b20] border-b border-[#2b2b34] flex items-center gap-1">{children}</div>;
+  return <div className="p-1.5 bg-[#121215] border-b border-white/[0.06] flex items-center gap-1">{children}</div>;
 }
 
 /** Dải thông tin nhỏ dưới thanh đường dẫn. */
 export function InfoStrip({ children }: { children: ReactNode }) {
   return (
-    <div className="px-2 py-1 bg-[#1b1b20] border-b border-[#2b2b34] flex items-center justify-between text-[10.5px] text-zinc-400">
+    <div className="px-3 py-1 bg-[#121215] border-b border-white/[0.06] flex items-center justify-between text-[10.5px] text-zinc-400">
       {children}
     </div>
   );
@@ -96,7 +96,7 @@ export function InfoStrip({ children }: { children: ReactNode }) {
 export function ColumnFooter({ children, alignCenter = false }: { children: ReactNode; alignCenter?: boolean }) {
   return (
     <div
-      className={`px-2.5 py-1.5 bg-[#141418] border-t border-[#2b2b34] flex justify-between ${
+      className={`px-3 py-1.5 bg-[#121215] border-t border-white/[0.06] flex justify-between ${
         alignCenter ? 'items-center ' : ''
       }text-[11px] text-zinc-400`}
     >
@@ -121,7 +121,7 @@ export function EmptyState({ icon: Icon, title, hint }: { icon: LucideIcon; titl
 const DROP_OVERLAY: Record<'blue' | 'emerald' | 'purple', { bg: string; icon: string; sub: string }> = {
   blue: { bg: 'bg-blue-950/80', icon: 'text-blue-300', sub: 'text-blue-200' },
   emerald: { bg: 'bg-emerald-950/80', icon: 'text-emerald-300', sub: 'text-emerald-200' },
-  purple: { bg: 'bg-purple-950/80', icon: 'text-purple-300', sub: 'text-purple-200' },
+  purple: { bg: 'bg-orange-950/80', icon: 'text-orange-300', sub: 'text-orange-200' },
 };
 
 /** Lớp phủ khi đang kéo file vào cột. */

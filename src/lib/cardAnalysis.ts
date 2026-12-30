@@ -1,5 +1,16 @@
-import type { DateGroupSummary } from '../components/DateMismatchAlert';
-import { isTimestampMatchingTargetDate, shootDateKey, type DateFilterMode, type FileEntry } from '../types/framebackup';
+export interface DateGroupSummary {
+  dateKey: string;
+  count: number;
+  totalBytes: number;
+  isTarget: boolean;
+}
+import {
+  isTimestampMatchingTargetDate,
+  matchesVideoSidecarXml,
+  shootDateKey,
+  type DateFilterMode,
+  type FileEntry,
+} from '../types/framebackup';
 
 const isRealMedia = (f: FileEntry) =>
   !f.isDirectory && f.sizeBytes > 0 && (f.mediaType === 'video' || f.mediaType === 'photo' || f.mediaType === 'raw');
@@ -71,7 +82,7 @@ export function sumBytes(files: FileEntry[]): number {
   return files.reduce((acc, f) => acc + f.sizeBytes, 0);
 }
 
-/** Số file XML (Sony C0001M01.XML) sẽ được kèm theo video khi bật "Kèm XML theo video" — giống cách main ghép. */
+/** Số file XML (Sony C0001M01.XML) sẽ được kèm theo video khi bật "Kèm XML theo video" — dùng chung quy tắc với main. */
 export function countSidecarXml(copySet: FileEntry[], allFiles: FileEntry[]): number {
   const stem = (n: string) => n.replace(/\.[^.]*$/, '').toLowerCase();
   const stems = new Set(copySet.filter((f) => f.mediaType === 'video').map((f) => stem(f.name)));
@@ -79,9 +90,8 @@ export function countSidecarXml(copySet: FileEntry[], allFiles: FileEntry[]): nu
   const queued = new Set(copySet.map((f) => f.fullPath.toLowerCase()));
   let n = 0;
   for (const f of allFiles) {
-    if (f.isDirectory || f.extension.toLowerCase() !== '.xml' || queued.has(f.fullPath.toLowerCase())) continue;
-    const b = stem(f.name);
-    if (stems.has(b) || (b.endsWith('m01') && stems.has(b.slice(0, -3)))) n += 1;
+    if (f.isDirectory || queued.has(f.fullPath.toLowerCase())) continue;
+    if (matchesVideoSidecarXml(f.name, stems)) n += 1;
   }
   return n;
 }

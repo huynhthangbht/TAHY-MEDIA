@@ -1,6 +1,6 @@
 import fs from 'node:fs';
-import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { atomicWriteJson, atomicWriteJsonSync, normalizePathKey } from '../lib/fsUtils';
 import type { DateSource } from '../shared/types';
 import { readMediaShotDate } from './metadataService';
 
@@ -27,15 +27,14 @@ const SAVE_DELAY_MS = 3_000;
 let cachePath = '';
 let data: CacheFile = { version: 1, entries: {} };
 let saveTimer: NodeJS.Timeout | null = null;
+let dirty = false;
 
-const keyOf = (fullPath: string, size: number, mtimeMs: number) => {
-  const abs = path.resolve(fullPath);
-  const p = process.platform === 'win32' || process.platform === 'darwin' ? abs.toLowerCase() : abs;
-  return `${p}|${size}|${Math.floor(mtimeMs)}`;
-};
+const keyOf = (fullPath: string, size: number, mtimeMs: number) =>
+  `${normalizePathKey(fullPath)}|${size}|${Math.floor(mtimeMs)}`;
 
 export function initShotDateCache(userDataDir: string) {
   cachePath = path.join(userDataDir, 'shot-date-cache.json');
+  dirty = false;
   try {
     const parsed = JSON.parse(fs.readFileSync(cachePath, 'utf8')) as CacheFile;
     if (parsed && parsed.version === 1 && parsed.entries) data = parsed;
@@ -52,6 +51,7 @@ function prune() {
 }
 
 function scheduleSave() {
+  dirty = true;
   if (!cachePath || saveTimer) return;
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -60,26 +60,27 @@ function scheduleSave() {
 }
 
 async function saveNow() {
-  if (!cachePath) return;
+  if (!cachePath || !dirty) return;
+  dirty = false;
   prune();
   try {
-    const tmp = `${cachePath}.tmp`;
-    await fsp.writeFile(tmp, JSON.stringify(data));
-    await fsp.rename(tmp, cachePath);
+    await atomicWriteJson(cachePath, data);
   } catch (err) {
+    dirty = true;
     console.error('[shotDateCache] save failed:', err);
   }
 }
 
 export function flushShotDateCache() {
-  if (!cachePath) return;
+  if (!cachePath || !dirty) return;
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
+  dirty = false;
   try {
     prune();
-    fs.writeFileSync(cachePath, JSON.stringify(data));
+    atomicWriteJsonSync(cachePath, data);
   } catch {
     // bỏ qua khi thoát app
   }

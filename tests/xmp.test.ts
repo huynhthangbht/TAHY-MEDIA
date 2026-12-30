@@ -32,4 +32,20 @@ describe('buildOrUpdateXmpXml', () => {
     expect(updated).toContain('xmp:Rating="5"');
     expect(updated).not.toContain('xmp:Label=');
   });
+
+  it('chèn Rating, Label và xmlns:xmp hợp lệ vào thẻ tự đóng <rdf:Description .../> chưa có xmp:*', () => {
+    const existing = `<x:xmpmeta xmlns:x="adobe:ns:meta/">
+ <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+  <rdf:Description rdf:about="" crs:Exposure2012="+0.25"/>
+ </rdf:RDF>
+</x:xmpmeta>`;
+    const updated = buildOrUpdateXmpXml(existing, 4, 'Green');
+    expect(updated).toContain('xmlns:xmp="http://ns.adobe.com/xap/1.0/"');
+    expect(updated).toContain('xmp:Rating="4"');
+    expect(updated).toContain('xmp:Label="Green"');
+    expect(updated).toContain('crs:Exposure2012="+0.25"');
+    // Thẻ tự đóng phải giữ dấu `/>` ở cuối, không được sinh cú pháp lỗi `/" ...>`
+    expect(updated).not.toMatch(/\/\s*\n\s*xmp:/);
+    expect(updated).toMatch(/xmp:Label="Green"\/>/);
+  });
 });

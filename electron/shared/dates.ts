@@ -31,11 +31,13 @@ export function isTimestampMatchingTargetDate(
 
   if (overnightMode) {
     const fileDate = new Date(shotTimeMs);
-    const targetStart = new Date(`${targetDateStr}T00:00:00`);
-    const nextDay = new Date(targetStart.getTime() + 24 * 60 * 60 * 1000);
-    const nextDayKey = formatDateKey(nextDay.getTime());
-    if (fileKey === nextDayKey && fileDate.getHours() < OVERNIGHT_CUTOFF_HOUR) {
-      return true;
+    const [y, m, d] = targetDateStr.split('-').map(Number);
+    if (y && m && d) {
+      // Dùng 12:00 trưa ngày kế tiếp để tránh lệch ngày qua mốc DST (Daylight Saving Time)
+      const nextDayKey = formatDateKey(new Date(y, m - 1, d + 1, 12).getTime());
+      if (fileKey === nextDayKey && fileDate.getHours() < OVERNIGHT_CUTOFF_HOUR) {
+        return true;
+      }
     }
   }
   return false;

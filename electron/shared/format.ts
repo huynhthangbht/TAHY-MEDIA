@@ -17,3 +17,8 @@ export function calcSpeedMBs(bytes: number, startedAt: number, now: number = Dat
 export function calcPercent(done: number, total: number): number {
   return total > 0 ? Math.min(99, Math.round((done / total) * 100)) : 0;
 }
+
+/** Rút thông điệp lỗi sạch từ unknown error (dùng chung main + renderer). */
+export function formatErrorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}

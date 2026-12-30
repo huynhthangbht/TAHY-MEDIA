@@ -82,7 +82,7 @@ export async function inspectAndBuildReport(req: InspectReportRequest): Promise<
 
   const lines: string[] = [
     '=========================================',
-    'FRAMEBACKUP — BACKUP & UPLOAD REPORT',
+    'TAHY MEDIA — BACKUP & UPLOAD REPORT',
     `Project  : ${req.projectName}`,
     `Generated: ${formatDateTime(Date.now())}`,
     '=========================================',

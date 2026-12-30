@@ -1,3 +1,5 @@
+import { getParentDirectory } from '../types/framebackup';
+
 /** Nối đường dẫn theo kiểu phân cách của `base` (\ trên Windows, / trên macOS). */
 export function joinPath(base: string, child: string): string {
   const sep = base.includes('\\') ? '\\' : '/';
@@ -50,26 +52,25 @@ export function pathSegments(p: string): { label: string; path: string }[] {
     let acc = '';
     parts.forEach((part, i) => {
       acc = i === 0 ? `${part}\\` : joinPath(acc, part);
-      out.push({ label: i === 0 ? part : part, path: acc });
+      out.push({ label: part, path: acc });
     });
     return out;
   }
   const parts = t.split('/').filter(Boolean);
   let acc = '';
-  for (const part of parts) {
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
     acc = `${acc}/${part}`;
+    // v1.2.1: Trên macOS, ẩn tiền tố `Volumes >` để breadcrumb gọn từ tên ổ (`SSD 2T AHT > ...`)
+    if (i === 0 && part === 'Volumes' && parts.length > 1) continue;
     out.push({ label: part, path: acc });
   }
   return out;
 }
 
-/** Thư mục cha (cùng kiểu phân cách). */
+/** Thư mục cha (cùng kiểu phân cách, xử lý đúng cả thư mục gốc '/' trên macOS). */
 export function parentDirOf(p: string): string {
-  const t = trimTrailingSeparators(p);
-  const i = Math.max(t.lastIndexOf('\\'), t.lastIndexOf('/'));
-  if (i <= 0) return t;
-  const parent = t.slice(0, i);
-  return /^[A-Za-z]:$/.test(parent) ? `${parent}\\` : parent;
+  return getParentDirectory(p) ?? trimTrailingSeparators(p);
 }
 
 /** `a` nằm trong (hoặc chính là) `b` — không phân biệt hoa thường. */

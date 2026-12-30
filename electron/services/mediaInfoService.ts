@@ -2,43 +2,28 @@ import { createHash } from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import exifr from 'exifr';
+import { createLimiter } from '../lib/concurrency';
 import { execFileAsync } from '../lib/exec';
 import { extractImageThumb, extractVideoThumb, ffmpegPath } from '../lib/thumbnail';
+import { IMAGE_EXT_SET, QUICKTIME_EXT_SET, VIDEO_EXT_SET } from '../shared/mediaExtensions';
 import type { MediaInfo, MediaThumbRequest } from '../shared/types';
 
 /**
  * v1.4 mục 4: thông tin clip / ảnh cho kiểu xem (thời lượng, độ phân giải, fps, codec, máy quay)
- * và hình thu nhỏ / dải hình tua nhanh. Đọc lười theo file đang hiện trên màn hình, có cache.
+ * và hình thu nhỏ. Đọc lười theo file đang hiện trên màn hình, có cache (giới hạn RAM).
  */
 
-const VIDEO_EXT = new Set(['mp4', 'mov', 'm4v', 'mts', 'm2ts', 'mxf', 'avi', 'mkv', 'insv', 'lrv', '3gp', 'wmv', 'webm', 'braw', 'r3d', 'crm']);
-const QT_EXT = new Set(['mp4', 'mov', 'm4v', 'insv', 'lrv', '3gp']);
-const IMAGE_EXT = new Set(['jpg', 'jpeg', 'png', 'heic', 'heif', 'tif', 'tiff', 'webp', 'arw', 'cr2', 'cr3', 'nef', 'raf', 'rw2', 'orf', 'dng', 'srw', 'pef']);
+const MAX_INFO_CACHE = 20_000;
 
 let cacheDir = '';
 export function initMediaInfo(userDataDir: string) {
   cacheDir = path.join(userDataDir, 'thumbs');
 }
 
-const extOf = (p: string) => path.extname(p).slice(1).toLowerCase();
+const extOf = (p: string) => path.extname(p).toLowerCase();
 
-// ---------------- Giới hạn số tiến trình chạy cùng lúc ----------------
-function limiter(max: number) {
-  let active = 0;
-  const queue: Array<() => void> = [];
-  return async function run<T>(fn: () => Promise<T>): Promise<T> {
-    if (active >= max) await new Promise<void>((r) => queue.push(r));
-    active++;
-    try {
-      return await fn();
-    } finally {
-      active--;
-      queue.shift()?.();
-    }
-  };
-}
-const ffmpegSlot = limiter(2); // video 4K H.265 giải mã nặng: tối đa 2 tiến trình ffmpeg cùng lúc
-const probeSlot = limiter(6);
+const ffmpegSlot = createLimiter(2); // video 4K H.265 giải mã nặng: tối đa 2 tiến trình ffmpeg cùng lúc
+const probeSlot = createLimiter(6);
 
 // ---------------- Đọc hộp MP4 / MOV (không cần ffmpeg) ----------------
 interface Box {
@@ -144,12 +129,14 @@ async function probeQuickTime(filePath: string): Promise<MediaInfo | null> {
         if (stsd && stsd.start + 16 <= stsd.end) {
           const fourcc = moov.toString('latin1', stsd.start + 12, stsd.start + 16);
           info.codec = CODECS[fourcc] ?? fourcc.trim();
-          // Kích thước thật trong sample entry (tkhd có thể bị xoay / đặt 0)
-          const w = moov.readUInt16BE(stsd.start + 8 + 32);
-          const h = moov.readUInt16BE(stsd.start + 8 + 34);
-          if (w > 0 && h > 0 && (!info.width || !info.height)) {
-            info.width = w;
-            info.height = h;
+          // Kích thước thật trong sample entry (tkhd có thể bị xoay / đặt 0) — kiểm tra biên tránh RangeError
+          if (stsd.start + 44 <= stsd.end) {
+            const w = moov.readUInt16BE(stsd.start + 8 + 32);
+            const h = moov.readUInt16BE(stsd.start + 8 + 34);
+            if (w > 0 && h > 0 && (!info.width || !info.height)) {
+              info.width = w;
+              info.height = h;
+            }
           }
         }
         const stts = child(moov, stbl, 'stts');
@@ -217,16 +204,26 @@ async function readSonyXml(videoPath: string): Promise<Partial<MediaInfo>> {
 
 async function probeImage(filePath: string): Promise<MediaInfo> {
   try {
-    const t = await exifr.parse(filePath, {
-      pick: ['Make', 'Model', 'ExifImageWidth', 'ExifImageHeight', 'ImageWidth', 'ImageHeight'],
-    });
-    if (!t) return {};
+    const [t, rawOri] = await Promise.all([
+      exifr.parse(filePath, {
+        pick: ['Make', 'Model', 'ExifImageWidth', 'ExifImageHeight', 'ImageWidth', 'ImageHeight', 'Orientation'],
+      }).catch(() => null),
+      exifr.orientation(filePath).catch(() => undefined),
+    ]);
+    const ori =
+      typeof rawOri === 'number' && rawOri >= 1 && rawOri <= 8
+        ? rawOri
+        : typeof t?.Orientation === 'number' && t.Orientation >= 1 && t.Orientation <= 8
+        ? t.Orientation
+        : undefined;
+    if (!t) return ori ? { orientation: ori } : {};
     const model = typeof t.Model === 'string' ? t.Model.trim() : '';
     const make = typeof t.Make === 'string' ? t.Make.trim() : '';
     return {
       width: t.ExifImageWidth ?? t.ImageWidth,
       height: t.ExifImageHeight ?? t.ImageHeight,
       cameraModel: model ? (make && !model.toLowerCase().startsWith(make.toLowerCase().split(' ')[0]) ? `${make} ${model}` : model) : undefined,
+      orientation: ori,
     };
   } catch {
     return {};
@@ -247,13 +244,17 @@ async function probeOne(filePath: string): Promise<MediaInfo> {
   const hit = infoCache.get(key);
   if (hit) return hit;
   let info: MediaInfo = {};
-  if (VIDEO_EXT.has(ext)) {
-    if (QT_EXT.has(ext)) info = (await probeQuickTime(filePath).catch(() => null)) ?? {};
+  if (VIDEO_EXT_SET.has(ext)) {
+    if (QUICKTIME_EXT_SET.has(ext)) info = (await probeQuickTime(filePath).catch(() => null)) ?? {};
     if (info.durationSec === undefined) info = { ...info, ...((await ffmpegSlot(() => probeWithFfmpeg(filePath))) ?? {}) };
     const xml = await readSonyXml(filePath);
     if (xml.cameraModel) info.cameraModel = xml.cameraModel;
-  } else if (IMAGE_EXT.has(ext)) {
+  } else if (IMAGE_EXT_SET.has(ext)) {
     info = await probeImage(filePath);
+  }
+  if (infoCache.size >= MAX_INFO_CACHE) {
+    const oldest = infoCache.keys().next().value;
+    if (oldest !== undefined) infoCache.delete(oldest);
   }
   infoCache.set(key, info);
   return info;
@@ -306,9 +307,9 @@ export function getMediaThumbnail(req: MediaThumbRequest): Promise<string | null
     await fsp.mkdir(path.dirname(out), { recursive: true });
     const ext = extOf(filePath);
     let ok = false;
-    if (IMAGE_EXT.has(ext)) {
+    if (IMAGE_EXT_SET.has(ext)) {
       ok = await extractImageThumb(filePath, out, { width: THUMB_W, quality: 4, timeoutMs: 30000, runFfmpeg: ffmpegSlot });
-    } else if (VIDEO_EXT.has(ext)) {
+    } else if (VIDEO_EXT_SET.has(ext)) {
       const info = await probeOne(filePath);
       const seekSec = info.durationSec && info.durationSec > 3 ? Math.min(1, info.durationSec / 10) : 0;
       ok = await extractVideoThumb(filePath, out, { width: THUMB_W, quality: 4, seekSec, timeoutMs: 30000, runFfmpeg: ffmpegSlot });

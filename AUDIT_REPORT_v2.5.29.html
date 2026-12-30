@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>TAHY MEDIA v2.5.29 — Báo Cáo Kiểm Toán Codebase, Skills & Đề Xuất Refactor</title>
+<style>
+  :root {
+    --bg: #09090b;
+    --card: #121215;
+    --sub: #18181c;
+    --border: rgba(255,255,255,0.09);
+    --orange: #F05A1A;
+    --orange-soft: rgba(240,90,26,0.16);
+    --green: #10b981;
+    --green-soft: rgba(16,185,129,0.15);
+    --amber: #f59e0b;
+    --amber-soft: rgba(245,158,11,0.15);
+    --red: #ef4444;
+    --red-soft: rgba(239,68,68,0.15);
+    --blue: #38bdf8;
+    --blue-soft: rgba(56,189,248,0.15);
+    --text: #f4f4f5;
+    --muted: #a1a1aa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", Inter, "Segoe UI", sans-serif;
+    line-height: 1.55;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 20px 80px; }
+  .hero {
+    background: linear-gradient(135deg, #16161b 0%, #121215 60%, rgba(240,90,26,0.12) 100%);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 26px 28px;
+    margin-bottom: 22px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+  }
+  .b-orange { background: var(--orange-soft); color: #fdba74; border: 1px solid rgba(240,90,26,0.45); }
+  .b-green { background: var(--green-soft); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.4); }
+  .b-red { background: var(--red-soft); color: #fca5a5; border: 1px solid rgba(239,68,68,0.4); }
+  .b-amber { background: var(--amber-soft); color: #fcd34d; border: 1px solid rgba(245,158,11,0.4); }
+  .b-blue { background: var(--blue-soft); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.4); }
+  h1 { margin: 8px 0 6px; font-size: 25px; font-weight: 800; letter-spacing: -0.02em; }
+  h1 span { color: var(--orange); }
+  .sub { color: var(--muted); font-size: 13.5px; margin: 0; }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+  .stat {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 15px 16px;
+  }
+  .stat-k { font-size: 11.5px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat-v { font-size: 24px; font-weight: 800; margin-top: 4px; color: #fff; }
+  .stat-v.orange { color: var(--orange); }
+  .stat-v.green { color: #34d399; }
+  .stat-s { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 28px 0 14px;
+  }
+  .sec-title { font-size: 18px; font-weight: 800; margin: 0; display: flex; align-items: center; gap: 8px; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; }
+  .fbtn {
+    border: 1px solid var(--border);
+    background: var(--sub);
+    color: var(--muted);
+    padding: 6px 12px;
+    border-radius: 10px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .fbtn:hover { color: #fff; border-color: rgba(255,255,255,0.2); }
+  .fbtn.active { background: var(--orange); border-color: #fb923c; color: #fff; }
+
+  .grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 15px;
+    padding: 16px 18px;
+    transition: border-color 0.15s;
+  }
+  .card:hover { border-color: rgba(240,90,26,0.35); }
+  .card.done { border-left: 3px solid var(--green); }
+  .card.p0 { border-left: 3px solid var(--red); }
+  .card.p1 { border-left: 3px solid var(--orange); }
+  .card.p2 { border-left: 3px solid var(--blue); }
+  .card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .card-title { font-size: 15px; font-weight: 800; color: #fff; margin: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .card-body { font-size: 13px; color: #d4d4d8; margin: 0; }
+  .card-body ul { margin: 8px 0 0 18px; padding: 0; }
+  .card-body li { margin-bottom: 4px; }
+  code {
+    background: #1f1f25;
+    border: 1px solid rgba(255,255,255,0.08);
+    padding: 1px 6px;
+    border-radius: 6px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    color: #fdba74;
+  }
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .pill {
+    padding: 3px 9px;
+    border-radius: 8px;
+    background: var(--sub);
+    border: 1px solid var(--border);
+  }
+  .approve-box {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 11px;
+    border-radius: 10px;
+    background: var(--sub);
+    border: 1px solid var(--border);
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 700;
+    color: #e4e4e7;
+    white-space: nowrap;
+    user-select: none;
+  }
+  .approve-box input { accent-color: var(--orange); width: 15px; height: 15px; cursor: pointer; }
+  .approve-box.checked { background: var(--orange-soft); border-color: rgba(240,90,26,0.55); color: #fff; }
+
+  .table-wrap {
+    overflow-x: auto;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    margin-top: 12px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  th { background: var(--sub); color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.04em; }
+  tr:last-child td { border-bottom: none; }
+  .bar-bg { width: 140px; height: 7px; border-radius: 999px; background: #27272a; overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 8px; }
+  .bar-fg { height: 100%; background: var(--orange); border-radius: 999px; }
+
+  .sticky-bar {
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    background: rgba(18,18,21,0.95);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid var(--border);
+    padding: 12px 20px;
+    z-index: 50;
+  }
+  .sticky-inner {
+    max-width: 1180px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .btn-primary {
+    background: var(--orange);
+    border: 1px solid #fb923c;
+    color: #fff;
+    padding: 9px 16px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-ghost {
+    background: var(--sub);
+    border: 1px solid var(--border);
+    color: #e4e4e7;
+    padding: 8px 13px;
+    border-radius: 10px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .toast {
+    position: fixed;
+    bottom: 72px;
+    right: 24px;
+    background: #18181c;
+    border: 1px solid var(--green);
+    color: #a7f3d0;
+    padding: 10px 16px;
+    border-radius: 12px;
+    font-size: 12.5px;
+    font-weight: 700;
+    display: none;
+    z-index: 90;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <div>
+      <span class="badge b-orange">TAHY MEDIA v2.5.29 · FULL CODEBASE &amp; SKILLS AUDIT</span>
+      <h1>Kiểm Toán Toàn Dự Án &amp; Đề Xuất <span>Refactor / Module Hóa</span></h1>
+      <p class="sub">Thư mục: <code>/Users/aht/Downloads/TAHY-MEDIA-1.1.0 2</code> · Kiểm tra 78.906 dòng TS/TSX, docs, skills, dependencies, build &amp; test.</p>
+    </div>
+    <div style="text-align:right">
+      <div class="badge b-green">✓ Typecheck · 46/46 Tests · Build · Script Check PASS</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:6px;">Ngày kiểm toán: 30/12/2026</div>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat">
+      <div class="stat-k">Code thừa đã dọn ngay</div>
+      <div class="stat-v green">-2.352 dòng</div>
+      <div class="stat-s">9 file orphan không còn ai import</div>
+    </div>
+    <div class="stat">
+      <div class="stat-k">Helper đã gộp 1 nguồn</div>
+      <div class="stat-v green">4 nhóm</div>
+      <div class="stat-s">ffmpeg/sips, driveThumb, duration, image</div>
+    </div>
+    <div class="stat">
+      <div class="stat-k">Trùng lặp lớn cần duyệt</div>
+      <div class="stat-v orange">~2.200 dòng</div>
+      <div class="stat-s">cloudWorkerScript ↔ remoteMobileHtml</div>
+    </div>
+    <div class="stat">
+      <div class="stat-k">File God-Monolith &gt; 2.000 dòng</div>
+      <div class="stat-v orange">8 file</div>
+      <div class="stat-s">Chiếm &gt; 24.000 dòng (~31% toàn repo)</div>
+    </div>
+    <div class="stat">
+      <div class="stat-k">Bloat đĩa &amp; gói cài</div>
+      <div class="stat-v orange">84 MB + 1 dep</div>
+      <div class="stat-s">face-models 84MB + @vladmandic/face-api</div>
+    </div>
+  </div>
+
+  <!-- PHẦN 1: ĐÃ SỬA XONG NGAY -->
+  <div class="sec-head">
+    <h2 class="sec-title">✅ Phần 1 — Đã Sửa Chữa &amp; Refactor Xong Ngay (An Toàn 100%, Đã Verify)</h2>
+    <span class="badge b-green">6 hạng mục hoàn tất</span>
+  </div>
+
+  <div class="grid">
+    <div class="card done">
+      <div class="card-top">
+        <h3 class="card-title">1. Xóa sạch 9 file dead code / orphan (2.352 dòng không còn dùng)</h3>
+        <span class="badge b-green">ĐÃ XÓA</span>
+      </div>
+      <div class="card-body">
+        Các component &amp; helper cũ đã bị thay thế từ các bản trước nhưng vẫn nằm trong <code>src/</code> gây phình context token khi AI quét repo:
+        <ul>
+          <li><code>src/components/DriveTransferModal.tsx</code> (848 dòng — đã thay bằng <code>AirExplorerDualPane.tsx</code>)</li>
+          <li><code>src/components/cull/ColorPresetMenu.tsx</code> (338 dòng) &amp; <code>src/components/cull/WebGLPresetImage.tsx</code> (288 dòng)</li>
+          <li><code>src/components/layout/RibbonToolbar.tsx</code> (294 dòng — đã chuyển type <code>PostAction</code> về <code>src/workspace/shared.ts</code>)</li>
+          <li><code>src/components/layout/StudioSidebar.tsx</code> (212 dòng) &amp; <code>src/components/layout/CardTabs.tsx</code> (156 dòng)</li>
+          <li><code>src/components/DateMismatchAlert.tsx</code> (107 dòng — đã chuyển type <code>DateGroupSummary</code> về <code>src/lib/cardAnalysis.ts</code>)</li>
+          <li><code>src/lib/exifEquipmentFilter.ts</code> (93 dòng) &amp; <code>src/lib/eventQrPoster.ts</code> (76 dòng)</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card done">
+      <div class="card-top">
+        <h3 class="card-title">2. Gom <code>resolveExecutableFfmpeg()</code> &amp; <code>resolveSipsBin()</code> về 1 nguồn sự thật</h3>
+        <span class="badge b-green">ĐÃ REFACTOR</span>
+      </div>
+      <div class="card-body">
+        Trước đây logic dò binary <code>ffmpeg</code> (<code>app.asar.unpacked</code> → Homebrew → <code>/usr/local</code> → <code>/usr/bin</code>) và <code>/usr/bin/sips</code> bị viết lặp ở cả <code>uploadCompressor.ts</code> lẫn <code>videoProxyService.ts</code>. Đã gom vào <code>electron/lib/binaries.ts</code> và tái sử dụng thống nhất.
+      </div>
+    </div>
+
+    <div class="card done">
+      <div class="card-top">
+        <h3 class="card-title">3. Module hóa <code>buildDriveThumbUrl()</code>, <code>formatDuration()</code> &amp; <code>loadImageElement()</code></h3>
+        <span class="badge b-green">ĐÃ REFACTOR</span>
+      </div>
+      <div class="card-body">
+        <ul>
+          <li>Tạo <code>src/lib/driveThumb.ts</code> dùng chung cho cả <code>AirExplorerDualPane.tsx</code> và <code>DriveFolderBrowser.tsx</code>.</li>
+          <li>Xóa <code>formatDuration</code> bị copy-paste trong <code>DriveFolderBrowser.tsx</code> → tái sử dụng từ <code>src/lib/mediaStore.ts</code>.</li>
+          <li>Xóa <code>loadImageElement</code> bị trùng trong <code>src/lib/faceScanner.ts</code> → tái sử dụng từ <code>src/lib/cullFaceCheck.ts</code>.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card done">
+      <div class="card-top">
+        <h3 class="card-title">4. Đồng bộ số phiên bản bị lệch (Version Drift) về <code>2.5.29</code></h3>
+        <span class="badge b-green">ĐÃ SỬA</span>
+      </div>
+      <div class="card-body">
+        Trước đây <code>package.json</code> là <code>2.5.29</code> nhưng nhiều file vẫn hardcode bản cũ gây nhầm lẫn khi debug trên iPhone/Cloudflare:
+        <ul>
+          <li><code>TopStatusBar.tsx</code>: <code>2.5.13</code> → <code>2.5.29</code></li>
+          <li><code>cloudWorkerScript.ts</code> (comment, footer, <code>/health</code>): <code>2.5.12</code> → <code>2.5.29</code></li>
+          <li><code>remoteMobileHtml.ts</code>: <code>v2.5.12</code> → <code>v2.5.29</code></li>
+          <li><code>remoteAdminMobileHtml.ts</code>: <code>v2.5.9</code> → <code>v2.5.29</code></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card done">
+      <div class="card-top">
+        <h3 class="card-title">5. Cập nhật <code>CLAUDE.md</code> &amp; <code>AGENTS.md</code> từ <code>v1.1.1</code> → <code>v2.5.29</code></h3>
+        <span class="badge b-green">TIẾT KIỆM TOKEN</span>
+      </div>
+      <div class="card-body">
+        Tài liệu hướng dẫn AI trước đây lỗi thời tới 18 phiên bản (còn ghi <code>v1.1.1</code>, chưa có <code>LỌC ẢNH</code>, <code>GỬI KHÁCH</code>, <code>Cloud 24/7</code>, <code>AirExplorerDualPane</code>, <code>DriveQueuePanel</code>, <code>uploadCompressor</code>, <code>conflicts</code>), khiến mỗi phiên AI tốn hàng nghìn token grep dò lại kiến trúc. Đã viết gọn chuẩn <code>v2.5.29</code>.
+      </div>
+    </div>
+  </div>
+
+  <!-- PHẦN 2: ĐỀ XUẤT CẦN USER DUYỆT -->
+  <div class="sec-head">
+    <h2 class="sec-title">🧭 Phần 2 — Danh Sách Đề Xuất Cần Bạn Duyệt Trước Khi Thực Hiện</h2>
+    <div class="filters">
+      <button class="fbtn active" data-filter="all">Tất cả (9)</button>
+      <button class="fbtn" data-filter="p0">🔴 Ưu tiên cao (P0)</button>
+      <button class="fbtn" data-filter="p1">🟠 Kiến trúc &amp; Hiệu năng (P1)</button>
+      <button class="fbtn" data-filter="p2">🔵 Dọn gọn &amp; Skills (P2)</button>
+    </div>
+  </div>
+
+  <div class="grid" id="proposalList">
+
+    <div class="card p0" data-prio="p0" data-id="P1">
+      <div class="card-top">
+        <h3 class="card-title">
+          <span class="badge b-red">P0 · LÃNG PHÍ TOKEN &amp; DỄ LỆCH BUG</span>
+          P1. Gộp template Web Gửi Khách dùng chung (<code>cloudWorkerScript.ts</code> ↔ <code>remoteMobileHtml.ts</code>)
+        </h3>
+        <label class="approve-box"><input type="checkbox" value="P1" checked /> Duyệt làm</label>
+      </div>
+      <div class="card-body">
+        <b>Vấn đề:</b> Hai file <code>cloudWorkerScript.ts</code> (2.667 dòng) và <code>remoteMobileHtml.ts</code> (2.393 dòng) đang <b>nhân đôi ~85% HTML/CSS/JS (~55 hàm giống hệt nhau)</b>. Mỗi lần sửa 1 tính năng Web Gửi Khách phải sửa 2 nơi, tốn gấp đôi token và rất dễ quên đồng bộ (đã từng gây lỗi cú pháp ở <code>remoteMobileHtml.ts</code>).
+        <br/><b>Đề xuất:</b> Tách thành 1 module duy nhất <code>electron/services/clientGalleryTemplate.ts</code> xuất HTML/CSS/JS theo mode <code>'cloud' | 'local'</code>.
+      </div>
+      <div class="meta-row">
+        <span class="pill">📉 Giảm ~2.200 dòng trùng</span>
+        <span class="pill">⚡ Tiết kiệm ~55% token khi sửa Web Khách</span>
+        <span class="pill">🛡 Rủi ro: Trung bình (cần test <code>node --check</code> + deploy Worker)</span>
+      </div>
+    </div>
+
+    <div class="card p0" data-prio="p0" data-id="P2">
+      <div class="card-top">
+        <h3 class="card-title">
+          <span class="badge b-red">P0 · SKILLS &amp; TIẾT KIỆM TOKEN</span>
+          P2. Tạo 2 Project Skills gọn cho TAHY MEDIA trong <code>.agents/skills/</code>
+        </h3>
+        <label class="approve-box"><input type="checkbox" value="P2" checked /> Duyệt làm</label>
+      </div>
+      <div class="card-body">
+        <b>Vấn đề:</b> Dự án hiện <b>chưa có project-level skill nào</b>. Mỗi lần yêu cầu nâng cấp, bạn phải dán lại 30–60 dòng quy tắc Zero-Regression Guard, quy trình build DMG 1 bước (`--dir` + `hdiutil APFS`), quy tắc `node --check` inline script và nguyên tắc an toàn thẻ nhớ/Drive.
+        <br/><b>Đề xuất:</b> Tạo 2 skill siêu gọn (&lt;80 dòng mỗi file):
+        <ul>
+          <li><code>.agents/skills/tahy-release-mac/SKILL.md</code> — Chuẩn hóa quy trình `typecheck → vitest → build → node --check → hdiutil DMG → cài /Applications`.</li>
+          <li><code>.agents/skills/tahy-safety-architecture/SKILL.md</code> — Khóa cứng 100% quy tắc an toàn (không đụng thẻ nguồn, Drive chỉ `trashed: true`, không lộ secret, danh sách file trọng yếu).</li>
+        </ul>
+      </div>
+      <div class="meta-row">
+        <span class="pill">⚡ Giảm 60–70% độ dài prompt lặp lại</span>
+        <span class="pill">🛡 Rủi ro: Rất thấp</span>
+      </div>
+    </div>
+
+    <div class="card p1" data-prio="p1" data-id="P3">
+      <div class="card-top">
+        <h3 class="card-title">
+          <span class="badge b-orange">P1 · HIỆU NĂNG KHỞI ĐỘNG</span>
+          P3. Code-Splitting bằng <code>React.lazy()</code> cho bundle Renderer 1.15 MB
+        </h3>
+        <label class="approve-box"><input type="checkbox" value="P3" checked /> Duyệt làm</label>
+      </div>
+      <div class="card-body">
+        <b>Vấn đề:</b> Vite đang cảnh báo chunk chính <code>dist/assets/index-*.js</code> nặng <b>1.149 KB</b> (chứa toàn bộ <code>PhotoCullModal</code>, <code>ClientLinksTab</code>, <code>AirExplorerDualPane</code>, <code>StudioManagerModal</code> ngay lúc mở app).
+        <br/><b>Đề xuất:</b> Dùng <code>React.lazy() + Suspense</code> tách riêng chunk cho 3 tab lớn (<code>PhotoCullModal</code>, <code>AirExplorerDualPane</code>, <code>ClientLinksTab</code>) và các modal ít mở → giảm chunk khởi động xuống &lt;450 KB, mở app nhanh hơn rõ rệt.
+      </div>
+      <div class="meta-row">
+        <span class="pill">🚀 Giảm ~60% JS tải lúc mở app</span>
+        <span class="pill">🛡 Rủi ro: Thấp</span>
+      </div>
+    </div>
+
+    <div class="card p1" data-prio="p1" data-id="P4">
+      <div class="card-top">
+        <h3 class="card-title">
+          <span class="badge b-orange">P1 · MODULE HÓA GOD FILES</span>
+          P4. Chia nhỏ <code>electron/shared/types.ts</code> (2.215 dòng) theo domain
+        </h3>
+        <label class="approve-box"><input type="checkbox" value="P4" checked /> Duyệt làm</label>
+      </div>
+      <div class="card-body">
+        <b>Vấn đề:</b> <code>electron/shared/types.ts</code> dài 2.215 dòng gom mọi domain (Copy, Drive, Culling, AI, Video, Remote, Client Links, Bridge), khiến AI phải đọc nhiều đoạn lớn mỗi khi thêm 1 trường IPC.
+        <br/><b>Đề xuất:</b> Tách thành <code>electron/shared/types/{copy,drive,cull,clientLinks,remote,bridge}.ts</code> và giữ <code>electron/shared/types.ts</code> làm barrel <code>export *</code> — <b>100% không đổi bất kỳ đường dẫn import nào</b>.
+      </div>
+      <div class="meta-row">
+        <span class="pill">🧩 6 module gọn 250–400 dòng</span>
+        <span class="pill">🛡 Rủi ro: Rất thấp (giữ nguyên barrel)</span>
+      </div>
+    </div>
+
+    <div class="card p1" data-prio="p1" data-id="P5">
+      <div class="card-top">
+        <h3 class="card-title">
+          <span class="badge b-orange">P1 · MODULE HÓA MONOLITH</span>
+          P5. Tách dần 4 file Monolith khổng lồ (<code>PhotoCullModal</code>, <code>remoteServerService</code>, <code>ClientLinksTab</code>, <code>CardWorkspace</code>)
+        </h3>
+        <label class="approve-box"><input type="checkbox" value="P5" /> Duyệt làm (chia nhiều đợt)</label>
+      </div>
+      <div class="card-body">
+        <b>Vấn đề:</b> 4 file này chiếm tới <b>14.770 dòng</b> (~19% toàn dự án), gây tiêu hao token rất mạnh khi sửa UI hoặc thêm route:
+        <ul>
+          <li><code>src/components/PhotoCullModal.tsx</code> — <b>5.410 dòng</b> → tách <code>CullSidebar</code>, <code>CullFilmstrip</code>, <code>CullCompareView</code>, <code>CullGridView</code>, <code>useCullShortcuts</code>.</li>
+          <li><code>electron/services/remoteServerService.ts</code> — <b>4.023 dòng</b> → tách router: <code>remoteAdminRoutes</code>, <code>remoteClientRoutes</code>, <code>remoteTunnelManager</code>.</li>
+          <li><code>src/components/ClientLinksTab.tsx</code> — <b>2.891 dòng</b> → tách <code>AlbumCard</code>, <code>AlbumSettingsModal</code>, <code>Cloud247Modal</code>, <code>FooterProfilesModal</code>.</li>
+          <li><code>src/workspace/CardWorkspace.tsx</code> — <b>2.446 dòng</b> → tách hook <code>useCardCopyFlow</code> &amp; <code>useDriveUploadFlow</code>.</li>
+        </ul>
+      </div>
+      <div class="meta-row">
+        <span class="pill">⚡ Giảm 60–75% token đọc file mỗi phiên</span>
+        <span class="pill">🛡 Khuyến nghị: Làm từng file 1, test kỹ sau mỗi file</span>
+      </div>
+    </div>
+
+    <div class="card p1" data-prio="p1" data-id="P6">
+      <div class="card-top">
+        <h3 class="card-title">
+          <span class="badge b-orange">P1 · DUNG LƯỢNG GÓI CÀI (.DMG)</span>
+          P6. Gỡ dependency thừa <code>@vladmandic/face-api</code> &amp; tinh gọn <code>build/face-models</code> (84 MB)
+        </h3>
+        <label class="approve-box"><input type="checkbox" value="P6" checked /> Duyệt làm</label>
+      </div>
+      <div class="card-body">
+        <b>Vấn đề:</b>
+        <ul>
+          <li><code>@vladmandic/face-api</code> nằm trong <code>dependencies</code> của <code>package.json</code> nhưng <b>không có bất kỳ lệnh import nào</b> trong TS/JS (Electron tự phục vụ file tĩnh từ <code>build/face-models/face-api.js</code>, còn Cloud Worker tải từ jsDelivr CDN).</li>
+          <li>Thư mục <code>build/face-models/</code> đang nặng <b>84 MB</b> (chiếm gần 45% dung lượng <code>.dmg</code>!) — cần rà soát xóa các file model weights dư (như <code>age_gender</code>, <code>face_expression</code> nếu không dùng) chỉ giữ đúng <code>ssd_mobilenetv1</code> + <code>face_landmark_68</code> + <code>face_recognition</code> (~12–15 MB).</li>
+        </ul>
+      </div>
+      <div class="meta-row">
+        <span class="pill">💾 Có thể giảm ~60–70 MB dung lượng file .dmg</span>
+        <span class="pill">🛡 Rủi ro: Thấp (kiểm tra đúng model <code>faceScanner.ts</code> load)</span>
+      </div>
+    </div>
+
+    <div class="card p1" data-prio="p1" data-id="P7">
+      <div class="card-top">
+        <h3 class="card-title">
+          <span class="badge b-orange">P1 · KIỂM THỬ TỰ ĐỘNG (UNIT TESTS)</span>
+          P7. Bổ sung Unit Tests cho các module cốt lõi mới (Nén Upload, Trùng tên Drive, Hàng đợi, Worker HTML Syntax)
+        </h3>
+        <label class="approve-box"><input type="checkbox" value="P7" checked /> Duyệt làm</label>
+      </div>
+      <div class="card-body">
+        <b>Vấn đề:</b> Bộ test hiện có 46 tests nhưng chưa phủ các tính năng trọng yếu từ <code>v2.5.x</code>.
+        <br/><b>Đề xuất:</b> Thêm 3 file test Vitest:
+        <ul>
+          <li><code>tests/workerSyntax.test.ts</code> — Tự động trích xuất mọi <code>&lt;script&gt;</code> từ <code>cloudWorkerScript</code>, <code>remoteMobileHtml</code>, <code>remoteAdminMobileHtml</code> và kiểm tra cú pháp bằng <code>vm.Script</code> trong <code>npm test</code> (chặn 100% lỗi SyntaxError từ trước khi build!).</li>
+          <li><code>tests/driveConflicts.test.ts</code> — Test <code>pickUniqueDriveName</code>, <code>resolveTargetRemoteName</code> (RAW→JPG), <code>resolveConflictAction</code>.</li>
+          <li><code>tests/driveQueueTracker.test.ts</code> — Test concurrency, pause/resume, cancel 1 file, compress badge metrics.</li>
+        </ul>
+      </div>
+      <div class="meta-row">
+        <span class="pill">🧪 Chặn regression tự động trong CI &amp; local</span>
+        <span class="pill">🛡 Rủi ro: 0%</span>
+      </div>
+    </div>
+
+    <div class="card p2" data-prio="p2" data-id="P8">
+      <div class="card-top">
+        <h3 class="card-title">
+          <span class="badge b-blue">P2 · DỌN IPC / PRELOAD CHẾT</span>
+          P8. Rà soát 12 hàm Preload / IPC không còn được Renderer gọi
+        </h3>
+        <label class="approve-box"><input type="checkbox" value="P8" /> Duyệt rà soát</label>
+      </div>
+      <div class="card-body">
+        12 hàm đang khai báo trong <code>preload.ts</code> + <code>types.ts</code> nhưng không có chỗ gọi trong <code>src/</code>:
+        <code>ensureDirectory</code>, <code>cancelDrivePick</code>, <code>renameDriveAccount</code>, <code>listCullPresets</code>, <code>pickAndImportCullPreset</code>, <code>renameCullPreset</code>, <code>deleteCullPreset</code>, <code>clearCullSession</code>, <code>startClientTunnel</code>, <code>stopClientTunnel</code>, <code>copyClientPicksToDrive</code>, <code>detectBlurScores</code>.
+        <br/><b>Đề xuất:</b> Kiểm tra kỹ những hàm chỉ dùng cho tương thích ngược hay dự phòng (giữ lại nếu cần), gỡ các handler thật sự đã bị thay thế (như <code>startClientTunnel</code> cũ 1-album đã thay bằng <code>startSharedClientTunnel</code>).
+      </div>
+      <div class="meta-row">
+        <span class="pill">🧹 Giảm bề mặt IPC dư thừa</span>
+        <span class="pill">🛡 Rủi ro: Thấp</span>
+      </div>
+    </div>
+
+    <div class="card p2" data-prio="p2" data-id="P9">
+      <div class="card-top">
+        <h3 class="card-title">
+          <span class="badge b-blue">P2 · TÀI LIỆU &amp; VỆ SINH REPO</span>
+          P9. Cập nhật <code>README.md</code>, <code>ARCHITECTURE.md</code>, <code>ROADMAP.md</code> &amp; xóa <code>AUDIT_REPORT.html</code> cũ (Dec 23)
+        </h3>
+        <label class="approve-box"><input type="checkbox" value="P9" checked /> Duyệt làm</label>
+      </div>
+      <div class="card-body">
+        <b>Vấn đề:</b> <code>README.md</code>, <code>ARCHITECTURE.md</code>, <code>ROADMAP.md</code> vẫn mô tả bản <code>v1.1.1</code>; file <code>AUDIT_REPORT.html</code> cũ từ 23/12 vẫn nằm ở root; đồng thời <code>package.json</code> có <code>electron: ^33.2.1</code> hơi lệch với <code>allowScripts: electron@33.4.11</code>.
+        <br/><b>Đề xuất:</b> Cập nhật gọn 3 file docs đúng chuẩn <code>v2.5.29</code>, đồng bộ phiên bản Electron trong <code>package.json</code>, và dọn báo cáo cũ.
+      </div>
+      <div class="meta-row">
+        <span class="pill">📚 Tài liệu khớp 100% thực tế</span>
+        <span class="pill">🛡 Rủi ro: 0%</span>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- BẢNG TOP FILE LỚN NHẤT -->
+  <div class="sec-head">
+    <h2 class="sec-title">📊 Bản Đồ 10 File Lớn Nhất Trong Dự Án (Điểm Tiêu Hao Token Chính)</h2>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>File</th>
+          <th>Số dòng</th>
+          <th>Tỷ trọng</th>
+          <th>Ghi chú đề xuất</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td><code>src/components/PhotoCullModal.tsx</code></td><td><b>5.410</b></td><td><span class="bar-bg"><span class="bar-fg" style="width:100%"></span></span></td><td>Tách panel trái, filmstrip, compare, shortcuts (P5)</td></tr>
+        <tr><td><code>electron/services/remoteServerService.ts</code></td><td><b>4.023</b></td><td><span class="bar-bg"><span class="bar-fg" style="width:74%"></span></span></td><td>Tách router HTTP theo nhóm route (P5)</td></tr>
+        <tr><td><code>src/components/ClientLinksTab.tsx</code></td><td><b>2.891</b></td><td><span class="bar-bg"><span class="bar-fg" style="width:53%"></span></span></td><td>Tách modals &amp; AlbumCard (P5)</td></tr>
+        <tr><td><code>electron/services/cloudWorkerScript.ts</code></td><td><b>2.667</b></td><td><span class="bar-bg"><span class="bar-fg" style="width:49%"></span></span></td><td>Gộp template chung với <code>remoteMobileHtml.ts</code> (P1)</td></tr>
+        <tr><td><code>src/workspace/CardWorkspace.tsx</code></td><td><b>2.446</b></td><td><span class="bar-bg"><span class="bar-fg" style="width:45%"></span></span></td><td>Tách custom hooks copy/upload (P5)</td></tr>
+        <tr><td><code>electron/services/remoteMobileHtml.ts</code></td><td><b>2.393</b></td><td><span class="bar-bg"><span class="bar-fg" style="width:44%"></span></span></td><td>Gộp template chung với <code>cloudWorkerScript.ts</code> (P1)</td></tr>
+        <tr><td><code>src/components/AirExplorerDualPane.tsx</code></td><td><b>2.344</b></td><td><span class="bar-bg"><span class="bar-fg" style="width:43%"></span></span></td><td>Đã tách <code>buildDriveThumbUrl</code>; có thể tách pane con</td></tr>
+        <tr><td><code>electron/shared/types.ts</code></td><td><b>2.215</b></td><td><span class="bar-bg"><span class="bar-fg" style="width:41%"></span></span></td><td>Chia 6 file domain + giữ barrel (P4)</td></tr>
+        <tr><td><code>electron/services/remoteAdminMobileHtml.ts</code></td><td><b>1.915</b></td><td><span class="bar-bg"><span class="bar-fg" style="width:35%"></span></span></td><td>Đã đồng bộ version <code>v2.5.29</code></td></tr>
+        <tr><td><code>electron/services/googleDrive/transfer.ts</code></td><td><b>1.455</b></td><td><span class="bar-bg"><span class="bar-fg" style="width:27%"></span></span></td><td>Ổn định, có thể tách <code>download.ts</code> &amp; <code>driveToDrive.ts</code></td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Sticky Approval Action Bar -->
+<div class="sticky-bar">
+  <div class="sticky-inner">
+    <div style="font-size:13px;color:#d4d4d8;">
+      Đã chọn duyệt: <strong id="selCount" style="color:var(--orange)">6</strong> / 9 đề xuất
+      <span id="selList" style="color:var(--muted);margin-left:6px;font-family:monospace;">(P1, P2, P3, P4, P6, P7, P9)</span>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button class="btn-ghost" id="btnSelectAll">Chọn tất cả</button>
+      <button class="btn-ghost" id="btnSelectNone">Bỏ chọn</button>
+      <button class="btn-primary" id="btnCopyPrompt">📋 Copy lệnh duyệt để dán vào Chat</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast">✅ Đã copy lệnh duyệt — bạn chỉ cần dán vào khung chat để tôi triển khai!</div>
+
+<script>
+  const filterBtns = document.querySelectorAll('.fbtn');
+  const cards = document.querySelectorAll('#proposalList .card');
+  const checkboxes = document.querySelectorAll('#proposalList input[type="checkbox"]');
+
+  function syncSelectionUI() {
+    const picked = [];
+    checkboxes.forEach((cb) => {
+      const lbl = cb.closest('.approve-box');
+      if (lbl) lbl.classList.toggle('checked', cb.checked);
+      if (cb.checked) picked.push(cb.value);
+    });
+    document.getElementById('selCount').textContent = String(picked.length);
+    document.getElementById('selList').textContent = picked.length ? '(' + picked.join(', ') + ')' : '(chưa chọn mục nào)';
+  }
+
+  checkboxes.forEach((cb) => cb.addEventListener('change', syncSelectionUI));
+  syncSelectionUI();
+
+  filterBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      filterBtns.forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      const f = btn.dataset.filter;
+      cards.forEach((c) => {
+        c.style.display = f === 'all' || c.dataset.prio === f ? '' : 'none';
+      });
+    });
+  });
+
+  document.getElementById('btnSelectAll').onclick = () => {
+    checkboxes.forEach((cb) => { cb.checked = true; });
+    syncSelectionUI();
+  };
+  document.getElementById('btnSelectNone').onclick = () => {
+    checkboxes.forEach((cb) => { cb.checked = false; });
+    syncSelectionUI();
+  };
+  document.getElementById('btnCopyPrompt').onclick = async () => {
+    const picked = Array.from(checkboxes).filter((cb) => cb.checked).map((cb) => cb.value);
+    const text = picked.length
+      ? 'Tôi duyệt triển khai các hạng mục sau từ AUDIT_REPORT_v2.5.29.html: ' + picked.join(', ') + '. Hãy tiến hành lần lượt và chạy typecheck + test + build kiểm chứng sau khi hoàn tất.'
+      : 'Chưa chọn hạng mục nào trong báo cáo.';
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    const t = document.getElementById('toast');
+    t.style.display = 'block';
+    clearTimeout(t._tm);
+    t._tm = setTimeout(() => { t.style.display = 'none'; }, 3000);
+  };
+</script>
+</body>
+</html>

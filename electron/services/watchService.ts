@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { FSWatcher } from 'chokidar';
+import { DEFAULT_JOB_ID } from '../lib/jobSlot';
 import type { WatchExpectedFile, WatchStatusEvent } from '../shared/types';
 import { isIgnoredSystemName } from './diskService';
 
@@ -105,7 +106,6 @@ class FolderWatchController {
   private lastMatched = 0;
   private lastPresenceScanMs = 0;
   private presentTotal = 0;
-  private lastPresent = new Map<string, number>();
 
   constructor(private readonly jobId?: string) {}
 
@@ -133,7 +133,6 @@ class FolderWatchController {
     this.onEvent = onEvent;
     this.lastPresenceScanMs = 0;
     this.presentTotal = 0;
-    this.lastPresent = new Map();
 
     // ignoreInitial: true => chokidar chỉ báo file MỚI (để biết còn đang chép hay đã yên).
     // Việc đếm "đủ file so với thẻ" thì quét cả thư mục (scanPresent), nên file chép TRƯỚC khi bật Watch vẫn được tính.
@@ -203,7 +202,6 @@ class FolderWatchController {
     if (!force && now - this.lastPresenceScanMs < PRESENCE_SCAN_INTERVAL_MS) return;
     this.lastPresenceScanMs = now;
     const { present, total } = await scanPresent(this.watchDir);
-    this.lastPresent = present;
     this.presentTotal = total;
     this.lastMatched = this.expectedTotal > 0 ? countMatched(this.expected, present) : 0;
   }
@@ -287,7 +285,19 @@ class FolderWatchController {
       // Vừa đủ file => quét lại ngay lần cuối trước khi báo xong (tránh lệch 3 giây)
       if (remaining === 0 && this.expectedTotal > 0) {
         await this.refreshPresence(true);
-        if (this.lastMatched < this.expectedTotal) return;
+        if (this.lastMatched < this.expectedTotal) {
+          this.emit({
+            state: 'stabilizing',
+            watchDir: this.watchDir,
+            fileCount: Math.max(this.presentTotal, this.trackedFiles.size),
+            countdownSec: 0,
+            lockedFiles: 0,
+            message: `Chờ đủ file từ thẻ: mới có ${this.lastMatched}/${this.expectedTotal} file khớp tên & dung lượng.`,
+            expectedFiles: this.expectedTotal,
+            matchedFiles: this.lastMatched,
+          });
+          return;
+        }
       }
 
       if (remaining > 0) {
@@ -371,7 +381,7 @@ class FolderWatchController {
 class FolderWatchPool {
   private watchers = new Map<string, FolderWatchController>();
 
-  private get(jobId = 'main') {
+  private get(jobId = DEFAULT_JOB_ID) {
     let w = this.watchers.get(jobId);
     if (!w) {
       w = new FolderWatchController(jobId);

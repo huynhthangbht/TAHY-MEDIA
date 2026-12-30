@@ -1,60 +1,48 @@
-# Kiến trúc Kỹ thuật (Architecture — v1.4.0)
+# Kiến trúc Kỹ thuật (Architecture — TAHY MEDIA v2.5.29)
 
 ## 1. Tổng quan Hệ thống
 
-Ứng dụng xây dựng theo mô hình **Electron Multi-Process** (Main Node.js async I/O + Child Processes `ffmpeg`, `7za`, TeraCopy/FastCopy/rsync + Renderer React):
+Ứng dụng xây dựng theo mô hình **Electron Multi-Process** (Renderer React/Vite + Main Node.js + Native Helpers `ffmpeg`, `7za`, `sips`, `tahy-vision-cli`) kết hợp **Cloudflare Worker + KV** cho Web Gửi Khách 24/7:
 
 ```text
-+-------------------------------------------------------------------+
-|                   Renderer Process (React + TS)                   |
-|  Multi-Card Tabs • 4-Column Explorer UI • Preview & ProgressBar   |
-+---------------------------------+---------------------------------+
-                                  | IPC (ContextBridge / Preload)
-+---------------------------------v---------------------------------+
-|                     Main Process (Node.js)                        |
-|  IPC Handlers (system, disk, pipeline, drive) • PowerSaveBlocker  |
-|  Drive Watcher • ShotDate Cache • Verify Ledger                   |
-+--------+--------------------+--------------------+----------------+
-         |                    |                    |
-+--------v-------+   +--------v-------+   +--------v----------------+
-| Copy & Verify  |   | Media & Pack   |   | Google Drive API v3     |
-| • copyPlan     |   | • EXIF / FFmpeg|   | • OAuth PKCE + Picker   |
-| • XXHash64     |   | • Thumbs Cache |   | • 32/64MB x3 Parallel   |
-| • Watch Mode   |   | • 7zip-bin     |   | • MD5 Check & PDF/TXT   |
-+----------------+   +----------------+   +-------------------------+
++------------------------------------------------------------------------+
+|                Renderer Process (React 18 + Vite + TS)                 |
+|  4 Tabs (Code-Split Lazy): COPY • LỌC ẢNH • DRIVE • GỬI KHÁCH          |
++-----------------------------------+------------------------------------+
+                                    | IPC (window.frameBackup / Preload)
++-----------------------------------v------------------------------------+
+|                      Main Process (Node.js)                            |
+|  electron/main.ts • shared/types/* • services/*                        |
++--------+--------------------+--------------------+---------------------+
+| Copy   | AI RAW Culling     | Google Drive v3    | Remote & Cloud 24/7 |
+| XXHash | rawPreviewService  | OAuth + Pagination | remoteServerService |
+| Delog  | appleVisionService | uploadCompressor   | clientGalleryTemplate
+| Report | xmpColorSync       | conflicts & queue  | cloudWorkerScript   |
++--------+--------------------+--------------------+---------------------+
 ```
 
 ---
 
-## 2. Chi tiết các Module Chính
+## 2. Các Phân hệ Trọng yếu
 
-### 2.1. Date Guard & ShotDate Cache
-- **Độ ưu tiên đọc ngày gốc**: `EXIF DateTimeOriginal` (`exifr`) ➔ Video container atom (`mvhd` / `ffmpeg-static`) ➔ `fs.stat().mtime`.
-- **Quét 2 bước**: Hiển thị danh sách file ngay lập tức (`scanRecursiveQuick`), đọc ngày chụp ngầm từng đợt và lưu cache vào `userData/shot-date-cache.json`.
-- **Quy tắc Quay xuyên đêm**: Khi bật `overnightMode`, file từ `00:00` đến `04:00` của ngày `D+1` được tính vào ngày quay `D`.
+### 2.1. Backup 3-2-1 & Delog (`COPY`)
+- **Copy & Verify (`copyPlan.ts`, `copyVerifyService.ts`)**: Ghi tạm `.fbpart` nguyên tử, verify **XXHash64** (`xxhash-wasm` + `verify-ledger.json`), hỗ trợ Smart Copy & Watch Mode (`watchService.ts`). Không bao giờ sửa/xóa file trên thẻ nguồn.
+- **LUT & Báo cáo (`lutService.ts`, `reportService.ts`, `packagingService.ts`)**: Tự phát hiện Sony S-Log3 qua sidecar XML, áp `.cube` LUT khi xuất proxy & tạo báo cáo PDF/TXT.
 
-### 2.2. Copy, Verify & Watch Mode
-- **Lập kế hoạch (`copyPlan.ts`) & Thực thi (`copyVerifyService.ts`)**:
-  - Chặn tự chép đè thư mục cha/con (`assertNonOverlappingDirs`), kiểm tra dung lượng trống trước khi chép, xử lý xung đột tên (`keep-both` / `skip` / `overwrite`), ghi tạm `.fbpart` và đổi tên nguyên tử (atomic rename).
-  - Verify **XXHash64** từng file (dùng `xxhash-wasm` + `verify-ledger.json` để bỏ qua file chưa đổi). Hỗ trợ cả engine ngoài (TeraCopy, FastCopy, Robocopy, rsync, ditto) và tự verify XXHash64 sau khi engine ngoài xong.
-- **Watch Mode (`watchService.ts`)**: Theo dõi thư mục Ổ 1 qua `chokidar`, đếm cả file đã có sẵn, chỉ kích hoạt chuỗi sau khi đủ file và hết khóa ghi.
+### 2.2. AI RAW Culling (`LỌC ẢNH`)
+- **Pipeline Ảnh (`rawPreviewService.ts`, `RetinaLoupeCanvas.tsx`)**: Trích xuất đúng Embedded JPEG `1616×1080` từ file `.ARW`/RAW, kết hợp Full-Res decode `7008×4672` khi Zoom và preload toàn thư mục.
+- **AI Offline (`appleVisionService.ts`, `cullAiEngine.ts`, `xmpColorSyncService.ts`)**: Chạy `tahy-vision-cli` trên Apple Neural Engine + MediaPipe offline để đánh giá độ nét, nhắm mắt, gom cụm cảnh, đồng bộ màu `.xmp` Lightroom.
 
-### 2.3. Media Info, Thumbnail & Packaging
-- **Helper dùng chung (`electron/lib/thumbnail.ts`)**: Trích xuất thumbnail JPEG (`exifr.thumbnail` cho ảnh/RAW, `ffmpeg-static` cho video), dùng chung cho cả Preview lưới (`mediaInfoService.ts`) và Shot đầu/cuối (`mediaInspectorService.ts`).
-- **Đóng gói (`packagingService.ts`)**: Hỗ trợ `video-raw-smart` (Video lẻ + Ảnh Zip Store `-mx=0`), `none`, `zip-store`, `7z`; hỗ trợ đóng gói chọn lọc (`selectedFilePaths`), luôn kiểm tra file nén bằng `7za t`, không bao giờ ghi file tạm lên thẻ nhớ/ổ rời.
+### 2.3. Multi-Drive Transfer (`DRIVE`)
+- **Google Drive v3 (`electron/services/googleDrive/*`)**: Hỗ trợ không giới hạn tài khoản OAuth 2.0 + PKCE, phân trang đầy đủ (`nextPageToken`), duyệt `My Drive` / `Được chia sẻ` / `Đánh dấu sao`.
+- **Nén, Trùng tên & Hàng đợi**: `uploadCompressor.ts` nén ảnh/video ra thư mục tạm trước khi upload (giữ nguyên file gốc); `conflicts.ts` xử lý trùng tên/thư mục; `driveQueueTracker.ts` điều phối pause/resume/cancel từng file; xóa chỉ dùng `trashed: true`.
 
-### 2.4. Google Drive API v3 & Báo cáo PDF/TXT
-- **OAuth 2.0 + PKCE & Google Picker (`googleDrive/{auth,picker,storage}.ts`)**: Scope `drive.file`, hỗ trợ chọn trình duyệt, không cần người dùng tự cấu hình JSON nếu đã nhúng `build/google-oauth-client.json` (có `picker_api_key` + `project_number`).
-- **Resumable Upload (`googleDrive/{folders,upload}.ts`)**: Chunk **32 MB / 64 MB**, **3 luồng upload song song**, cache danh sách file thư mục đích (`listRemoteFilesInFolder`), đối chiếu `md5Checksum`, tự retry backoff khi gặp `403 rateLimit / 429 / 5xx`.
-- **Báo cáo (`reportService.ts`)**: Tạo sau khi upload xong, xuất `_00_BACKUP_REPORT.pdf` (qua Chromium `printToPDF`) + `_00_BACKUP_REPORT.txt` và 2 ảnh thumbnail đầu/cuối.
-
-### 2.5. Power Management & Build Đa nền tảng
-- **Prevent Sleep**: `powerSaveBlocker.start('prevent-app-suspension')`.
-- **Post-Job Action**: Windows Sleep (PowerShell `SetSuspendState`) / Shutdown (`shutdown.exe /s /t 5`); macOS Sleep (`pmset sleepnow` / `osascript`) / Shutdown (`osascript`).
-- **CI/CD**: GitHub Actions (`.github/workflows/build.yml`) chạy `typecheck`, `npm test`, nạp secret `GOOGLE_OAUTH_CLIENT_JSON` và đóng gói song song Windows (`.exe` x64) + macOS Apple Silicon (`.dmg` `arm64` trên `macos-15`).
+### 2.4. Web Gửi Khách & Mobile Remote (`GỬI KHÁCH`)
+- **Template Dùng Chung (`clientGalleryTemplate.ts`)**: Một nguồn duy nhất sinh HTML/CSS/JS cho cả **Cloudflare Worker (`cloudWorkerScript.ts`)** lẫn **Local Tunnel (`remoteMobileHtml.ts`)**, gồm Photo Grid, Lightbox, Quét khuôn mặt, Video Thành Phẩm & Source Gốc (LUT S-Log3).
+- **Mobile Remote (`remoteServerService.ts`, `remoteAdminMobileHtml.ts`)**: HTTP server cổng `3847`, xác thực PIN + Token/Cookie, chống cache iOS trên HTML nhưng cache dài hạn cho ảnh preview.
 
 ---
 
-## 3. Sơ đồ Mã nguồn
+## 3. Quy tắc An toàn & Kiểm chứng
 
-Xem chi tiết cây thư mục và quy tắc IPC tại [`CLAUDE.md`](./CLAUDE.md).
+Xem chi tiết tại [`CLAUDE.md`](./CLAUDE.md), [`AGENTS.md`](./AGENTS.md) và 2 project skills trong `.agents/skills/`.

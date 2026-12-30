@@ -23,6 +23,16 @@ export const STORAGE_KEYS = {
   sequentialRuns: 'fb_sequential_runs',
   /** v1.4: khi chạy thẻ thứ hai lúc thẻ khác còn chạy: 'ask' | 'parallel' | 'queue'. */
   parallelChoice: 'fb_parallel_choice',
+  /** v1.1.1: thu gọn Cột 3 (Ổ 2) thành thanh dọc mảnh để mở rộng Ổ 1 & Google Drive. */
+  drive2Collapsed: 'fb_drive2_collapsed',
+  /** v1.2.0: chế độ màn hình ('cinema' | 'full' | 'd1-drive'), thu gọn Cột 1, Show gần đây ở Ổ 1, mức Zoom thumbnail. */
+  viewMode: 'fb_view_mode',
+  cinemaInspectorOpen: 'fb_cinema_inspector',
+  cardCollapsed: 'fb_card_collapsed',
+  recentDrive1Dirs: 'fb_recent_d1_dirs',
+  drive1ThumbZoom: 'fb_d1_thumb_zoom',
+  /** v1.4.2: danh sách mẫu thư mục con khi bấm Tạo cấu trúc thư mục Show. */
+  showStructureTemplate: 'fb_show_structure_template',
 } as const;
 
 export function loadSavedString(key: string, fallback = ''): string {

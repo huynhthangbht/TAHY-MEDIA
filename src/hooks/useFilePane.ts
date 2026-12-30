@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FileEntry } from '../types/framebackup';
+import { formatDateKey, formatDisplayDate, type FileEntry } from '../types/framebackup';
 import { getMediaInfo, requestMediaInfo, useMediaVersion } from '../lib/mediaStore';
 import { isSidecarFile } from '../lib/sidecar';
+import { loadSavedJson, loadSavedString, saveToStorage } from '../lib/storage';
 
 export type PaneMode = 'tree' | 'flat';
 export type SortKey = 'name' | 'size' | 'date' | 'duration';
@@ -25,7 +26,7 @@ export type GroupBy = 'none' | 'date' | 'type' | 'camera';
 export const DEFAULT_VIEW: ViewPrefs = {
   layout: 'details',
   iconSize: 128,
-  hideSidecar: false,
+  hideSidecar: true,
   showDuration: true,
   groupBy: 'none',
   showPreview: false,
@@ -41,7 +42,6 @@ export interface PaneGroup {
 
 const TYPE_LABEL: Record<string, string> = { folder: 'Folders', video: 'Video', photo: 'Photos', raw: 'RAW', other: 'Other files' };
 const TYPE_ORDER = ['folder', 'video', 'photo', 'raw', 'other'];
-const pad2 = (n: number) => String(n).padStart(2, '0');
 const WEEKDAY = ['CN', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7'];
 
 function groupKeyOf(f: FileEntry, by: GroupBy): { key: string; label: string } {
@@ -59,8 +59,8 @@ function groupKeyOf(f: FileEntry, by: GroupBy): { key: string; label: string } {
   const t = f.shotTimeMs || f.mtimeMs;
   if (!t) return { key: '9', label: 'Unknown date' };
   const d = new Date(t);
-  const ymd = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-  return { key: `1${ymd}`, label: `${pad2(d.getDate())}/${pad2(d.getMonth() + 1)}/${d.getFullYear()} (${WEEKDAY[d.getDay()]})` };
+  const ymd = formatDateKey(t);
+  return { key: `1${ymd}`, label: `${formatDisplayDate(ymd)} (${WEEKDAY[d.getDay()]})` };
 }
 
 /** Gom dòng thành nhóm; dòng con (mở trong cây) đi theo dòng cấp 0 phía trên. */
@@ -347,70 +347,46 @@ const isPaneMode = (v: unknown): v is PaneMode => v === 'tree' || v === 'flat';
 const isSortState = (v: unknown): v is SortState =>
   typeof v === 'object' && v !== null && ['name', 'size', 'date', 'duration'].includes((v as SortState).key);
 
+const isPartialViewPrefs = (v: unknown): v is Partial<ViewPrefs> => typeof v === 'object' && v !== null;
+
 /** Chế độ xem / sắp xếp của 1 cột (nhớ theo máy) + ô tìm. */
 export function usePaneUi(storageKey: string, defaultMode: PaneMode, defaultSort: SortState = { key: 'name', asc: true }) {
   const [mode, setModeState] = useState<PaneMode>(() => {
-    try {
-      const v = localStorage.getItem(`${storageKey}_mode`);
-      return isPaneMode(v) ? v : defaultMode;
-    } catch {
-      return defaultMode;
-    }
+    const v = loadSavedString(`${storageKey}_mode`, '');
+    return isPaneMode(v) ? v : defaultMode;
   });
-  const [sort, setSortState] = useState<SortState>(() => {
-    try {
-      const raw = localStorage.getItem(`${storageKey}_sort`);
-      const v: unknown = raw ? JSON.parse(raw) : null;
-      return isSortState(v) ? v : defaultSort;
-    } catch {
-      return defaultSort;
-    }
-  });
+  const [sort, setSortState] = useState<SortState>(() =>
+    loadSavedJson(`${storageKey}_sort`, isSortState, () => defaultSort)
+  );
   const [query, setQuery] = useState('');
   const [view, setViewState] = useState<ViewPrefs>(() => {
-    try {
-      const raw = localStorage.getItem(`${storageKey}_view`);
-      const v = raw ? (JSON.parse(raw) as Partial<ViewPrefs>) : {};
-      const layout = ['details', 'list', 'tiles', 'icons'].includes(String(v.layout)) ? (v.layout as ViewLayout) : DEFAULT_VIEW.layout;
-      const iconSize = typeof v.iconSize === 'number' ? Math.max(ICON_MIN, Math.min(ICON_MAX, v.iconSize)) : DEFAULT_VIEW.iconSize;
-      return {
-        layout,
-        iconSize,
-        hideSidecar: typeof v.hideSidecar === 'boolean' ? v.hideSidecar : DEFAULT_VIEW.hideSidecar,
-        showDuration: typeof v.showDuration === 'boolean' ? v.showDuration : DEFAULT_VIEW.showDuration,
-        groupBy: ['none', 'date', 'type', 'camera'].includes(String(v.groupBy)) ? (v.groupBy as GroupBy) : DEFAULT_VIEW.groupBy,
-        showPreview: typeof v.showPreview === 'boolean' ? v.showPreview : DEFAULT_VIEW.showPreview,
-      };
-    } catch {
-      return DEFAULT_VIEW;
-    }
+    // v1.2.1: bump key sang _view_v2 để ép mặc định hideSidecar = true (ẩn triệt để .xmp/.xml cũ đã dính cache)
+    const v = loadSavedJson<Partial<ViewPrefs>>(`${storageKey}_view_v2`, isPartialViewPrefs, () => ({}));
+    const layout = ['details', 'list', 'tiles', 'icons'].includes(String(v.layout)) ? (v.layout as ViewLayout) : DEFAULT_VIEW.layout;
+    const iconSize = typeof v.iconSize === 'number' ? Math.max(ICON_MIN, Math.min(ICON_MAX, v.iconSize)) : DEFAULT_VIEW.iconSize;
+    return {
+      layout,
+      iconSize,
+      hideSidecar: typeof v.hideSidecar === 'boolean' ? v.hideSidecar : DEFAULT_VIEW.hideSidecar,
+      showDuration: typeof v.showDuration === 'boolean' ? v.showDuration : DEFAULT_VIEW.showDuration,
+      groupBy: ['none', 'date', 'type', 'camera'].includes(String(v.groupBy)) ? (v.groupBy as GroupBy) : DEFAULT_VIEW.groupBy,
+      showPreview: typeof v.showPreview === 'boolean' ? v.showPreview : DEFAULT_VIEW.showPreview,
+    };
   });
   const setView = (patch: Partial<ViewPrefs>) => {
     setViewState((prev) => {
       const next = { ...prev, ...patch };
-      try {
-        localStorage.setItem(`${storageKey}_view`, JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+      saveToStorage({ [`${storageKey}_view_v2`]: next });
       return next;
     });
   };
   const setMode = (m: PaneMode) => {
     setModeState(m);
-    try {
-      localStorage.setItem(`${storageKey}_mode`, m);
-    } catch {
-      // ignore
-    }
+    saveToStorage({ [`${storageKey}_mode`]: m });
   };
   const setSort = (s: SortState) => {
     setSortState(s);
-    try {
-      localStorage.setItem(`${storageKey}_sort`, JSON.stringify(s));
-    } catch {
-      // ignore
-    }
+    saveToStorage({ [`${storageKey}_sort`]: s });
   };
   // Lọc theo máy quay: chỉ trong phiên làm việc (không nhớ), đổi thư mục vẫn giữ
   const [cameraFilter, setCameraFilter] = useState('');

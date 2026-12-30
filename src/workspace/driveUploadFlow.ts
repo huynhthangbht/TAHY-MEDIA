@@ -1,11 +1,17 @@
 import { buildDriveUploadItems, buildReportUploadItems } from '../lib/uploadPlan';
 import type { ProgressStore } from '../lib/progressStore';
 import {
+  calcSpeedMBs,
   CANCELLED,
   parseGoogleDriveFolderId,
   type BackupReport,
   type BuildReportRequest,
   type CardIngestRecord,
+  type DriveCompressPreset,
+  type DriveConflictItem,
+  type DriveConflictResolution,
+  type DriveUploadCompressConfig,
+  type DriveUploadRequest,
   type MediaReportResult,
   type PackMode,
   type PackageResult,
@@ -16,6 +22,51 @@ import type { SharedWorkspace, UploadPackChoice } from './shared';
 export function resolveEffectivePackMode(uploadPack: UploadPackChoice, defaultPackMode: PackMode): PackMode {
   if (uploadPack === 'none') return 'none';
   return defaultPackMode === 'none' ? 'video-raw-smart' : defaultPackMode;
+}
+
+/** v2.5.10: Quy đổi preset nén trong tab DRIVE thành cấu hình nén thật từng file ảnh/RAW/video trước khi upload. */
+export function buildDriveUploadCompressConfig(
+  preset: DriveCompressPreset
+): DriveUploadCompressConfig | undefined {
+  if (preset === 'archive') return undefined;
+  if (preset === 'photo-2k') {
+    return {
+      enabled: true,
+      preset: 'photo-2k',
+      maxPhotoPx: 2048,
+      photoQuality: 80,
+      compressVideo: false,
+      convertRawToJpg: true,
+    };
+  }
+  if (preset === 'photo-orig') {
+    return {
+      enabled: true,
+      preset: 'photo-orig',
+      maxPhotoPx: 0,
+      photoQuality: 78,
+      compressVideo: false,
+      convertRawToJpg: true,
+    };
+  }
+  if (preset === 'photo-video') {
+    return {
+      enabled: true,
+      preset: 'photo-video',
+      maxPhotoPx: 3840,
+      photoQuality: 82,
+      compressVideo: true,
+      convertRawToJpg: true,
+    };
+  }
+  return {
+    enabled: true,
+    preset: 'photo-4k',
+    maxPhotoPx: 3840,
+    photoQuality: 82,
+    compressVideo: false,
+    convertRawToJpg: true,
+  };
 }
 
 /** Thêm ghi chú chuẩn về file nén vào báo cáo Drive. */
@@ -39,14 +90,19 @@ export interface PackUploadReportParams {
   reportProjectName?: string;
   camFolder: string;
   packMode: PackMode;
+  compressConfig?: DriveUploadCompressConfig;
   selectedFilePaths?: string[];
+  taskLabel?: string;
   shared: SharedWorkspace;
   progress: ProgressStore;
   card?: CardIngestRecord;
   drive2VerifiedNow?: boolean;
   notes: string[];
-  onMediaReport: (media: MediaReportResult) => void;
+  onMediaReport?: (media: MediaReportResult) => void;
   onBackupReport: (report: BackupReport) => void;
+  onTelegramError?: (stageLabel: string, errMessage: string) => void;
+  /** v2.5.11: Hộp thoại hỏi người dùng khi phát hiện trùng tên file/thư mục trên Google Drive. Trả về null = Hủy toàn bộ. */
+  onResolveDriveConflicts?: (conflicts: DriveConflictItem[]) => Promise<DriveConflictResolution | null>;
 }
 
 export interface PackUploadReportResult {
@@ -58,6 +114,8 @@ export interface PackUploadReportResult {
   report?: BackupReport;
   webLink?: string;
   canUpload?: boolean;
+  uploadElapsedMs?: number;
+  uploadAvgSpeedMBs?: number;
 }
 
 /**
@@ -85,7 +143,7 @@ export async function runPackUploadAndReport(p: PackUploadReportParams): Promise
       sourceDir: p.sourceDir,
       selectedFilePaths: p.selectedFilePaths,
     });
-    p.onMediaReport(media);
+    p.onMediaReport?.(media);
   }
 
   // Bước 3b: đóng gói (toàn bộ thư mục hoặc đúng các file chọn lọc)
@@ -99,7 +157,11 @@ export async function runPackUploadAndReport(p: PackUploadReportParams): Promise
     packOutputDir: customPackDir,
   });
   if (!packRes.success) {
-    if (packRes.error !== CANCELLED) shared.showToast(`❌ Lỗi đóng gói: ${packRes.error}`);
+    if (packRes.error !== CANCELLED) {
+      const errMsg = packRes.error || 'Lỗi không xác định khi đóng gói';
+      shared.showToast(`❌ Lỗi đóng gói: ${errMsg}`);
+      p.onTelegramError?.(`Đóng gói/nén (${p.packMode})`, errMsg);
+    }
     return { aborted: true };
   }
   if (p.selectedFilePaths && p.selectedFilePaths.length > 0 && (packRes.sourceFiles ?? 0) === 0) {
@@ -113,26 +175,61 @@ export async function runPackUploadAndReport(p: PackUploadReportParams): Promise
   let driveInfo: BuildReportRequest['drive'] = { status: 'skipped' };
   let targetFolderId: string | null = null;
   let webLink: string | undefined;
+  let uploadElapsedMs = 0;
+  let uploadAvgSpeedMBs = 0;
 
   // Nếu lưu vào thư mục tạm mặc định (.framebackup_pack_tmp) => luôn dọn sau khi up.
   // Nếu anh tự chọn thư mục lưu file nén => chỉ xóa khi bật "Xóa file nén sau khi up".
   const shouldCleanupArchives = !customPackDir || shared.deletePackAfterUpload;
 
   if (canUpload && folderId) {
-    const upRes = await api.uploadToGoogleDrive({
+    const uploadStartedAt = Date.now();
+    const activeDriveEmail =
+      shared.driveAccounts?.find((a) => (a.accountId || 'primary') === (shared.selectedDriveAccountId || 'primary'))?.email ||
+      shared.driveAuth.email ||
+      '';
+    const destFolderLabel = [activeDriveEmail, shared.driveFolderCheck?.folderName || 'Google Drive', camSub]
+      .filter(Boolean)
+      .join(' / ');
+    const uploadReq: DriveUploadRequest = {
+      accountId: shared.selectedDriveAccountId || 'primary',
       jobId,
       parentFolderId: folderId,
+      folderName: shared.driveFolderCheck?.folderName,
       createProjectSubfolder: camSub || undefined,
       items: buildDriveUploadItems(media ? [media.firstShot, media.lastShot] : [], packRes, p.sourceDir),
       cleanupArchivePaths: shouldCleanupArchives ? packRes.archivePaths : undefined,
-    });
+      compressConfig: p.compressConfig,
+      taskLabel: p.taskLabel || (p.card ? 'Chạy chuỗi → Up Drive' : 'Up Ổ → Drive'),
+      origin: 'desktop',
+      sourceLabel: p.sourceDir,
+      destLabel: destFolderLabel,
+    };
+
+    // v2.5.11: Kiểm tra trùng tên file & thư mục trên Google Drive trước khi đẩy lên
+    if (p.onResolveDriveConflicts && api.checkDriveUploadConflicts) {
+      const chk = await api.checkDriveUploadConflicts(uploadReq).catch(() => ({ ok: true, conflicts: [] as DriveConflictItem[] }));
+      if (chk && chk.conflicts && chk.conflicts.length > 0) {
+        const resolution = await p.onResolveDriveConflicts(chk.conflicts);
+        if (resolution === null) {
+          shared.showToast('Đã hủy tải lên Google Drive.');
+          return { aborted: true };
+        }
+        uploadReq.conflictResolution = resolution;
+      }
+    }
+
+    const upRes = await api.uploadToGoogleDrive(uploadReq);
+    uploadElapsedMs = Date.now() - uploadStartedAt;
     if (upRes.success) {
+      uploadAvgSpeedMBs = calcSpeedMBs(upRes.totalBytes || packRes.totalOutputBytes || packRes.sourceBytes || 0, uploadStartedAt);
       targetFolderId = upRes.targetFolderId;
       webLink = upRes.webViewLink;
       driveInfo = {
         status: 'uploaded',
         files: packRes.sourceFiles,
         bytes: packRes.sourceBytes,
+        byType: packRes.sourceByType,
         folderName: [shared.driveFolderCheck?.folderName, camSub].filter(Boolean).join(' / ') || undefined,
         link: upRes.webViewLink,
       };
@@ -141,12 +238,20 @@ export async function runPackUploadAndReport(p: PackUploadReportParams): Promise
       }
     } else {
       driveInfo = { status: upRes.error === CANCELLED ? 'cancelled' : 'failed', error: upRes.error };
-      if (upRes.error !== CANCELLED) shared.showToast(`❌ Lỗi Upload Google Drive: ${upRes.error}`);
+      const isPaused = Boolean(upRes.error && upRes.error.includes('Đã tạm dừng'));
+      if (upRes.error !== CANCELLED && !isPaused) {
+        const errMsg = upRes.error || 'Lỗi không xác định khi upload Drive';
+        shared.showToast(`❌ Lỗi Upload Google Drive: ${errMsg}`);
+        p.onTelegramError?.(
+          `Upload Google Drive (${p.packMode === 'none' && !p.compressConfig?.enabled ? 'không nén' : 'có nén'})`,
+          errMsg
+        );
+      }
     }
   }
 
   if (skipReport || !media) {
-    return { media, packRes, driveInfo, report: undefined, webLink, canUpload };
+    return { media, packRes, driveInfo, report: undefined, webLink, canUpload, uploadElapsedMs, uploadAvgSpeedMBs };
   }
 
   // Bước 4b: Tạo báo cáo cuối (PDF + TXT) rồi upload kèm lên Drive
@@ -173,9 +278,10 @@ export async function runPackUploadAndReport(p: PackUploadReportParams): Promise
       jobId,
       parentFolderId: targetFolderId,
       items: buildReportUploadItems(report),
+      skipAutoTelegram: true,
     });
     void shared.checkDriveLink(shared.driveLink, true);
   }
 
-  return { media, packRes, driveInfo, report, webLink, canUpload };
+  return { media, packRes, driveInfo, report, webLink, canUpload, uploadElapsedMs, uploadAvgSpeedMBs };
 }

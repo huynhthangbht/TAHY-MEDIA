@@ -19,11 +19,14 @@ tsconfig.tsbuildinfo
 
 # Environment & Secrets (NEVER commit OAuth keys or Telegram tokens)
 .env
+.env*
 .env.local
 .env.*.local
 credentials.json
 token.json
+*.token*
 google-oauth.json
+google-oauth-token*.json
 build/google-oauth-client.json
 
 # Logs & Temp

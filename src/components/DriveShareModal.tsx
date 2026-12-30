@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Globe, Link2, Loader2, Lock, Mail, Share2, X } from 'lucide-react';
+import { Check, Copy, Globe, Link2, Loader2, Lock, Mail, QrCode, Share2, X } from 'lucide-react';
+import { QrPreviewModal } from './QrPreviewModal';
 import type { DriveAccountId, DriveAuthStatus, DriveShareMode, DriveShareResult } from '../types/framebackup';
 
 interface DriveShareModalProps {
@@ -26,6 +27,8 @@ export function DriveShareModal({
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<DriveShareResult | null>(null);
   const [copied, setCopied] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [qrUrl, setQrUrl] = useState('');
 
   useEffect(() => {
     if (open) {
@@ -39,15 +42,30 @@ export function DriveShareModal({
 
   if (!open) return null;
 
-  const copyLink = async (link: string) => {
+  const copyLink = async (link: string, withZaloMessage = false) => {
+    const label = initialName || result?.name || 'Bộ ảnh/video';
+    const text = withZaloMessage
+      ? `TAHY MEDIA gửi anh/chị link xem & tải ${label}:\n${link}\nChúc anh/chị nhiều niềm vui!`
+      : link;
     try {
-      await navigator.clipboard.writeText(link);
+      await navigator.clipboard.writeText(text);
       setCopied(true);
-      onNotify('✅ Đã copy link chia sẻ vào clipboard!');
+      onNotify(withZaloMessage ? '✅ Đã copy Link + tin nhắn Zalo cho khách!' : '✅ Đã copy link chia sẻ vào clipboard!');
       setTimeout(() => setCopied(false), 2000);
     } catch {
       onNotify('⚠️ Không copy tự động được — hãy bôi đen link để copy thủ công.');
     }
+  };
+
+  const handleOpenQrModal = () => {
+    const raw = (result?.webViewLink || urlOrId).trim();
+    if (!raw) {
+      onNotify('Hãy dán link hoặc mở quyền xem thư mục Google Drive trước.');
+      return;
+    }
+    const targetUrl = raw.startsWith('http') ? raw : `https://drive.google.com/drive/folders/${raw}`;
+    setQrUrl(targetUrl);
+    setQrOpen(true);
   };
 
   const applyShare = async (mode: DriveShareMode) => {
@@ -72,7 +90,7 @@ export function DriveShareModal({
       if (res.ok) {
         onNotify(`✅ ${res.message || 'Đã cập nhật quyền chia sẻ.'}`);
         if (res.webViewLink && mode === 'anyone-reader') {
-          await copyLink(res.webViewLink);
+          await copyLink(res.webViewLink, true);
         }
       } else if (res.error) {
         onNotify(`⚠️ ${res.error}`);
@@ -143,20 +161,28 @@ export function DriveShareModal({
             <button
               disabled={busy || !urlOrId.trim()}
               onClick={() => void applyShare('anyone-reader')}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold"
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-[#F05A1A] hover:bg-orange-500 disabled:opacity-40 text-white font-bold"
             >
               {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Globe className="w-3.5 h-3.5" />}
-              Mở quyền Xem & Copy link
+              Mở Xem & Copy Zalo
             </button>
             <button
               disabled={busy || !urlOrId.trim()}
-              onClick={() => void applyShare('revoke-anyone')}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-red-600/20 hover:bg-red-600/35 border border-red-500/40 disabled:opacity-40 text-red-200 font-semibold"
+              onClick={handleOpenQrModal}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-lg bg-[#18181c] hover:bg-white/10 border border-orange-500/40 disabled:opacity-40 text-orange-200 font-bold"
             >
-              <Lock className="w-3.5 h-3.5" />
-              Tắt quyền công khai
+              <QrCode className="w-3.5 h-3.5 text-[#F05A1A]" />
+              Xem & Tải mã QR
             </button>
           </div>
+          <button
+            disabled={busy || !urlOrId.trim()}
+            onClick={() => void applyShare('revoke-anyone')}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg bg-red-600/15 hover:bg-red-600/30 border border-red-500/35 disabled:opacity-40 text-red-200 font-semibold"
+          >
+            <Lock className="w-3.5 h-3.5" />
+            Tắt quyền công khai
+          </button>
 
           <div className="p-3 rounded-lg bg-[#141418] border border-[#2b2b34] space-y-2">
             <div className="text-zinc-300 font-semibold flex items-center gap-1.5">
@@ -217,6 +243,14 @@ export function DriveShareModal({
           )}
         </div>
       </div>
+
+      <QrPreviewModal
+        open={qrOpen}
+        onClose={() => setQrOpen(false)}
+        url={qrUrl}
+        title={initialName || result?.name || 'TAHY MEDIA'}
+        onNotify={onNotify}
+      />
     </div>
   );
 }

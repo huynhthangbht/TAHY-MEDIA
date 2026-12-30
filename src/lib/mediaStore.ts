@@ -8,7 +8,20 @@ import type { FileEntry, MediaInfo } from '../types/framebackup';
 
 export const hasVisualPreview = (f: FileEntry) => !f.isDirectory && (f.mediaType === 'video' || f.mediaType === 'photo' || f.mediaType === 'raw');
 
-// ---------------- Thông tin clip ----------------
+// ---------------- Thông tin clip (giới hạn RAM tránh rò rỉ bộ nhớ) ----------------
+const MAX_INFO_CACHE = 10_000;
+const MAX_THUMB_CACHE = 400;
+
+function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > max) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
 const info = new Map<string, MediaInfo>();
 const requested = new Set<string>();
 const pending = new Set<string>();
@@ -33,9 +46,13 @@ async function flush() {
   if (!api?.probeMediaInfo || batch.length === 0) return;
   try {
     const res = await api.probeMediaInfo(batch);
-    for (const p of batch) info.set(p, res[p] ?? {});
+    for (const p of batch) setBounded(info, p, res[p] ?? {}, MAX_INFO_CACHE);
   } catch {
-    for (const p of batch) info.set(p, {});
+    for (const p of batch) setBounded(info, p, {}, MAX_INFO_CACHE);
+  }
+  if (requested.size > MAX_INFO_CACHE * 2) {
+    requested.clear();
+    for (const k of info.keys()) requested.add(k);
   }
   notify();
 }
@@ -90,7 +107,7 @@ function pumpThumbs() {
     thumbActive++;
     const done = (v: string | null) => {
       thumbActive--;
-      thumbs.set(p, v);
+      setBounded(thumbs, p, v, MAX_THUMB_CACHE);
       waiters.get(p)?.forEach((cb) => cb(v));
       waiters.delete(p);
       pumpThumbs();

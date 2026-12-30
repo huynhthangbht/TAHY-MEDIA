@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import exifr from 'exifr';
+import { EXIF_DATE_EXT_SET, QUICKTIME_EXT_SET } from '../shared/mediaExtensions';
 import type { DateSource } from '../shared/types';
 
 export type { DateSource } from '../shared/types';
@@ -10,12 +11,8 @@ export interface MediaDateResult {
   dateSource: DateSource;
 }
 
-const IMAGE_OR_RAW_EXTS = new Set([
-  '.jpg', '.jpeg', '.heic', '.tif', '.tiff',
-  '.arw', '.cr2', '.cr3', '.nef', '.raf', '.dng', '.orf', '.rw2', '.pef',
-]);
-
-const MP4_MOV_EXTS = new Set(['.mp4', '.mov', '.m4v', '.3gp']);
+const IMAGE_OR_RAW_EXTS = EXIF_DATE_EXT_SET;
+const MP4_MOV_EXTS = QUICKTIME_EXT_SET;
 
 // QuickTime / MP4 mvhd epoch starts at 1904-01-01T00:00:00Z
 const QT_EPOCH_OFFSET_SEC = 2082844800;

@@ -1,11 +1,13 @@
-import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { errorMessage } from '../lib/errors';
+import { getFreeBytes, normalizePathKey, samePathCase, statOrNull } from '../lib/fsUtils';
 import { isTimestampMatchingTargetDate, shootDateKey } from '../shared/dates';
+import { matchesVideoSidecarXml } from '../shared/mediaExtensions';
 import type { CopyConflict, CopyEngineId, CopyPreflightResult, CopyVerifyRequest } from '../shared/types';
 import { DATA_SCAN_OPTIONS, scanFilesRecursive, type FileEntry } from './diskService';
 
-export const samePath = (p: string) => (process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p);
+export { getFreeBytes, statOrNull } from '../lib/fsUtils';
+export const samePath = samePathCase;
 
 /** "C0001.MP4" -> "C0001 (2).MP4" */
 export function withCopySuffix(filePath: string, n: number): string {
@@ -17,10 +19,8 @@ export function withCopySuffix(filePath: string, n: number): string {
  * Prevents catastrophic self-copying (destDir === sourceDir or destDir nested inside sourceDir).
  */
 export function assertNonOverlappingDirs(sourceDir: string, destDir: string): void {
-  const normSrc = path.resolve(sourceDir);
-  const normDest = path.resolve(destDir);
-  const cmpSrc = process.platform === 'win32' ? normSrc.toLowerCase() : normSrc;
-  const cmpDest = process.platform === 'win32' ? normDest.toLowerCase() : normDest;
+  const cmpSrc = normalizePathKey(sourceDir);
+  const cmpDest = normalizePathKey(destDir);
   const sep = path.sep;
 
   if (cmpSrc === cmpDest) {
@@ -29,29 +29,6 @@ export function assertNonOverlappingDirs(sourceDir: string, destDir: string): vo
   const srcPrefix = cmpSrc.endsWith(sep) ? cmpSrc : `${cmpSrc}${sep}`;
   if (cmpDest.startsWith(srcPrefix)) {
     throw new Error('Thư mục đích không được nằm bên trong thư mục nguồn (tránh vòng lặp vô hạn)!');
-  }
-}
-
-export async function statOrNull(p: string) {
-  try {
-    return await fsp.stat(p);
-  } catch {
-    return null;
-  }
-}
-
-/** Dung lượng trống của ổ chứa `dir` (dò lên thư mục cha gần nhất đang tồn tại). -1 nếu không đọc được. */
-export async function getFreeBytes(dir: string): Promise<number> {
-  let current = path.resolve(dir);
-  for (;;) {
-    try {
-      const st = await fsp.statfs(current);
-      return Number(st.bavail) * Number(st.bsize);
-    } catch {
-      const parent = path.dirname(current);
-      if (parent === current) return -1;
-      current = parent;
-    }
   }
 }
 
@@ -118,17 +95,14 @@ export async function planCopy(req: CopyVerifyRequest): Promise<CopyPlan> {
     }
   }
 
-  // Second pass: tự kèm sidecar XML của Sony/máy quay (C0001M01.XML). Dùng path.parse để chạy cả đuôi .XML in hoa.
+  // Second pass: tự kèm sidecar XML của Sony/máy quay (C0001M01.XML). Dùng helper chung chạy cả đuôi .XML in hoa.
   if (isCardStage && req.includeSidecarXml && selectedStems.size > 0) {
-    const alreadyQueued = new Set(files.map((f) => f.fullPath.toLowerCase()));
+    const alreadyQueued = new Set(files.map((f) => normalizePathKey(f.fullPath)));
     for (const f of allFiles) {
-      if (alreadyQueued.has(f.fullPath.toLowerCase())) continue;
-      if (f.extension.toLowerCase() !== '.xml') continue;
-      const xmlBase = path.parse(f.name).name.toLowerCase();
-      const matchesVideo = selectedStems.has(xmlBase) || (xmlBase.endsWith('m01') && selectedStems.has(xmlBase.slice(0, -3)));
-      if (matchesVideo) {
+      if (alreadyQueued.has(normalizePathKey(f.fullPath))) continue;
+      if (matchesVideoSidecarXml(f.name, selectedStems)) {
         files.push(f);
-        alreadyQueued.add(f.fullPath.toLowerCase());
+        alreadyQueued.add(normalizePathKey(f.fullPath));
       }
     }
   }

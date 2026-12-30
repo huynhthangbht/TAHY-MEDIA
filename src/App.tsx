@@ -1,15 +1,17 @@
 import { ParallelRunModal, type ParallelChoice, type ParallelPrompt } from './components/ParallelRunModal';
 import { GlobalContextMenu } from './lib/globalMenu';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_VISIBLE_EXTENSIONS, FileFilterModal } from './components/FileFilterModal';
-import { DriveShareModal } from './components/DriveShareModal';
-import { LutDelogModal } from './components/LutDelogModal';
-import { PhotoCullModal } from './components/PhotoCullModal';
-import { DriveTransferModal } from './components/DriveTransferModal';
-import { GoogleDriveAuthModal } from './components/GoogleDriveAuthModal';
 import { HistoryModal } from './components/HistoryModal';
-import { CardTabs } from './components/layout/CardTabs';
-import { RibbonToolbar, type PostAction } from './components/layout/RibbonToolbar';
+
+const DriveShareModal = lazy(() => import('./components/DriveShareModal').then((m) => ({ default: m.DriveShareModal })));
+const LutDelogModal = lazy(() => import('./components/LutDelogModal').then((m) => ({ default: m.LutDelogModal })));
+const PhotoCullModal = lazy(() => import('./components/PhotoCullModal').then((m) => ({ default: m.PhotoCullModal })));
+const RemoteControlModal = lazy(() => import('./components/RemoteControlModal').then((m) => ({ default: m.RemoteControlModal })));
+const ClientLinksTab = lazy(() => import('./components/ClientLinksTab').then((m) => ({ default: m.ClientLinksTab })));
+const StudioManagerModal = lazy(() => import('./components/StudioManagerModal').then((m) => ({ default: m.StudioManagerModal })));
+const GoogleDriveAuthModal = lazy(() => import('./components/GoogleDriveAuthModal').then((m) => ({ default: m.GoogleDriveAuthModal })));
+import type { PostAction } from './workspace/shared';
 import { NotificationTray } from './components/layout/NotificationTray';
 import { TopStatusBar } from './components/layout/TopStatusBar';
 import { PowerCountdownModal } from './components/PowerCountdownModal';
@@ -26,7 +28,7 @@ import {
   saveToStorage,
   STORAGE_KEYS,
 } from './lib/storage';
-import { getTodayDateString } from './lib/time';
+import { getLocalTodayCompact, getLocalTodayYYYYMMDD } from './lib/time';
 import {
   parseGoogleDriveFolderId,
   type BackupHistoryItem,
@@ -47,11 +49,71 @@ const isHistoryList = (v: unknown): v is BackupHistoryItem[] => Array.isArray(v)
 let tabSeq = 0;
 const newTabId = () => `card-${++tabSeq}`;
 
+/**
+ * v2.5.16: Keep-Alive Pane dùng `display: none` khi ẩn (0% tốn GPU/layout cho tab đang ẩn)
+ * kết hợp lưu & khôi phục chính xác `scrollTop` / `scrollLeft` của mọi danh sách cuộn bên trong.
+ */
+function KeepAlivePane({ visible, children }: { visible: boolean; children: ReactNode }) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const savedScrollsRef = useRef<Map<HTMLElement, { top: number; left: number }>>(new Map());
+  const prevVisibleRef = useRef(visible);
+
+  useLayoutEffect(() => {
+    const el = hostRef.current;
+    if (!el) return;
+    if (prevVisibleRef.current && !visible) {
+      // Snapshot all non-zero scroll positions before display:none hides them
+      const map = new Map<HTMLElement, { top: number; left: number }>();
+      const nodes = el.querySelectorAll<HTMLElement>('*');
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (n.scrollTop > 0 || n.scrollLeft > 0) {
+          map.set(n, { top: n.scrollTop, left: n.scrollLeft });
+        }
+      }
+      savedScrollsRef.current = map;
+    } else if (!prevVisibleRef.current && visible) {
+      // Restore scroll positions cleanly on the next animation frame after display:flex
+      const map = savedScrollsRef.current;
+      if (map.size > 0) {
+        const raf = window.requestAnimationFrame(() => {
+          map.forEach((pos, node) => {
+            if (node.isConnected) {
+              node.scrollTop = pos.top;
+              node.scrollLeft = pos.left;
+            }
+          });
+        });
+        prevVisibleRef.current = visible;
+        return () => window.cancelAnimationFrame(raf);
+      }
+    }
+    prevVisibleRef.current = visible;
+  }, [visible]);
+
+  return (
+    <div
+      ref={hostRef}
+      aria-hidden={!visible}
+      style={{
+        display: visible ? 'flex' : 'none',
+        flexDirection: 'column',
+        flex: 1,
+        minHeight: 0,
+        minWidth: 0,
+        overflow: 'hidden',
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
 export default function App() {
   const [sysInfo, setSysInfo] = useState<SystemInfo>({ platform: 'win32', arch: 'x64', hostname: 'Local', preventSleepActive: false });
   const [drives, setDrives] = useState<DriveInfo[]>([]);
   const [copyEngines, setCopyEngines] = useState<CopyEngineOption[]>([
-    { id: 'builtin', name: 'FrameBackup Built-in (XXHash64)', description: 'Mặc định', available: true, platform: 'all' },
+    { id: 'builtin', name: 'TAHY MEDIA Built-in (XXHash64)', description: 'Mặc định', available: true, platform: 'all' },
   ]);
   const [copyEngine, setCopyEngine] = useState<CopyEngineId>(
     () => (loadSavedString(STORAGE_KEYS.copyEngine, 'builtin') as CopyEngineId) || 'builtin'
@@ -67,29 +129,63 @@ export default function App() {
   const [driveLinks, setDriveLinks] = useState<Record<string, string>>({});
   const [driveAuth, setDriveAuth] = useState<DriveAuthStatus>({ hasCredentials: false, signedIn: false });
   const [driveAccounts, setDriveAccounts] = useState<DriveAuthStatus[]>([]);
+  const [selectedDriveAccountId, setSelectedDriveAccountId] = useState<string>('primary');
   const [driveAuthModalOpen, setDriveAuthModalOpen] = useState(false);
-  const [driveTransferModalOpen, setDriveTransferModalOpen] = useState(false);
   const [driveShareTarget, setDriveShareTarget] = useState<{ open: boolean; urlOrId: string; name?: string }>({ open: false, urlOrId: '' });
-  const [photoCullState, setPhotoCullState] = useState<{ open: boolean; dir: string }>({ open: false, dir: '' });
+  const [photoCullState, setPhotoCullState] = useState<{
+    open: boolean;
+    dir: string;
+    driveAccountId?: string;
+    driveFolderId?: string;
+    driveFolderName?: string;
+    seq: number;
+  }>({ open: false, dir: '', seq: 0 });
   const [lutModalState, setLutModalState] = useState<{ open: boolean; dir: string }>({ open: false, dir: '' });
+  const [remoteModalOpen, setRemoteModalOpen] = useState(false);
+  const [remoteRunning, setRemoteRunning] = useState(false);
+  const [studioModalOpen, setStudioModalOpen] = useState(false);
   const [driveFolderChecks, setDriveFolderChecks] = useState<Record<string, DriveFolderCheckResult | null>>({});
   const [checkingDriveLinks, setCheckingDriveLinks] = useState<Record<string, boolean>>({});
-  const [projectName, setProjectName] = useState(() => `${getTodayDateString().replace(/-/g, '.')}.New_Show`);
+  const [projectName, setProjectName] = useState(() => `${getLocalTodayCompact()} - New Show`);
 
-  const [targetDate, setTargetDate] = useState(getTodayDateString);
+  const [targetDate, setTargetDate] = useState(getLocalTodayYYYYMMDD);
+  const lastDefaultDateRef = useRef(getLocalTodayYYYYMMDD());
+
+  // v2.2.2: Tự động cập nhật ngày hôm nay theo giờ địa phương khi app để mở qua đêm / đánh thức máy Mac
+  useEffect(() => {
+    const syncTodayIfDefault = () => {
+      const todayDash = getLocalTodayYYYYMMDD();
+      if (todayDash === lastDefaultDateRef.current) return;
+      const prevDash = lastDefaultDateRef.current;
+      const todayCompact = todayDash.replace(/-/g, '');
+      lastDefaultDateRef.current = todayDash;
+      setProjectName((cur) => (/^\d{8}\s*-\s*New Show$/i.test(cur.trim()) ? `${todayCompact} - New Show` : cur));
+      setTargetDate((cur) => (cur === prevDash ? todayDash : cur));
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'visible') syncTodayIfDefault();
+    };
+    window.addEventListener('focus', syncTodayIfDefault);
+    document.addEventListener('visibilitychange', onVis);
+    const interval = window.setInterval(syncTodayIfDefault, 60_000);
+    return () => {
+      window.removeEventListener('focus', syncTodayIfDefault);
+      document.removeEventListener('visibilitychange', onVis);
+      window.clearInterval(interval);
+    };
+  }, []);
   const [overnightMode, setOvernightMode] = useState(true);
   const [packMode, setPackMode] = useState<PackMode>(
     () => (loadSavedString(STORAGE_KEYS.packMode, 'video-raw-smart') as PackMode) || 'video-raw-smart'
   );
-  const [uploadPack, setUploadPack] = useState<UploadPackChoice>(() =>
-    loadSavedString(STORAGE_KEYS.uploadOnlyPack, 'pack') === 'none' ? 'none' : 'pack'
-  );
+  // v2.5.20: Luôn mặc định "Không nén" khi mở app — chỉ nén khi người dùng chủ động bật
+  const [uploadPack, setUploadPack] = useState<UploadPackChoice>('none');
   const [packOutputDir, setPackOutputDir] = useState<string>(() => loadSavedString(STORAGE_KEYS.packOutputDir, ''));
   const [deletePackAfterUpload, setDeletePackAfterUpload] = useState<boolean>(() =>
     loadSavedFlag(STORAGE_KEYS.deletePackAfterUpload, true)
   );
   const [postAction, setPostAction] = useState<PostAction>(
-    () => (loadSavedString(STORAGE_KEYS.postAction, 'drive-report-sleep') as PostAction) || 'drive-report-sleep'
+    () => (loadSavedString(STORAGE_KEYS.postAction, 'upload-only-no-report') as PostAction) || 'upload-only-no-report'
   );
   const [postDelayMin, setPostDelayMin] = useState<number>(() => loadSavedNumber(STORAGE_KEYS.postDelayMin, 1, 1, 120));
   const [pendingPowerAction, setPendingPowerAction] = useState<PowerActionType | null>(null);
@@ -106,6 +202,18 @@ export default function App() {
   // ---- Nhiều thẻ: mỗi thẻ 1 tab ----
   const [tabs, setTabs] = useState<CardTab[]>(() => [{ id: newTabId(), camFolder: '' }]);
   const [activeTabId, setActiveTabId] = useState(() => tabs[0].id);
+  // v2.5.15: Keep-Alive 4 tab chính — lazy-mount 1 lần rồi giữ sống trong DOM (không unmount khi đổi tab)
+  const [visitedViews, setVisitedViews] = useState<{ cull: boolean; client: boolean }>({
+    cull: false,
+    client: false,
+  });
+  useEffect(() => {
+    if (layout.viewMode === 'cull' && !visitedViews.cull) {
+      setVisitedViews((v) => ({ ...v, cull: true }));
+    } else if (layout.viewMode === 'client' && !visitedViews.client) {
+      setVisitedViews((v) => ({ ...v, client: true }));
+    }
+  }, [layout.viewMode, visitedViews.cull, visitedViews.client]);
   const [statuses, setStatuses] = useState<Record<string, WorkspaceStatus | undefined>>({});
   const [initialSources, setInitialSources] = useState<Record<string, string>>({});
   const storesRef = useRef<Record<string, ProgressStore>>({});
@@ -168,6 +276,17 @@ export default function App() {
     void loadSystemData();
   }, [loadSystemData]);
 
+  // v2.1.1: Tự động đo lại dung lượng trống live của mọi ổ đĩa ngay khi quay lại app từ Finder
+  useEffect(() => {
+    const onFocus = () => {
+      void window.frameBackup?.listDrives?.().then((diskList) => {
+        if (Array.isArray(diskList)) setDrives(diskList);
+      });
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, []);
+
   // ---- v1.4: tự nhận thẻ / ổ khi cắm hoặc rút ----
   const [cardInserts, setCardInserts] = useState<Record<string, { path: string; seq: number }>>({});
   const drivesRef = useLatestRef(drives);
@@ -185,24 +304,72 @@ export default function App() {
       setDrives(next);
       const added = next.filter((d) => !before.has(key(d)));
       const removed = prev.filter((d) => !after.has(key(d)));
-      for (const d of removed) showToast(`⏏ ${d.isRemovable ? 'Thẻ' : 'Ổ'} ${d.label} đã được rút ra.`);
+
+      // v2.5.18: Rút thẻ nào -> tự gỡ đúng thẻ đó (nếu đang chạy chép thì cảnh báo rõ ràng, không xóa âm thầm)
+      for (const d of removed) {
+        const mountLower = d.mountPath.toLowerCase();
+        const sts = statusesRef.current;
+        const matchedTab = tabsRef.current.find((t) =>
+          (sts[t.id]?.cardPath || '').toLowerCase().startsWith(mountLower)
+        );
+        if (matchedTab) {
+          if (sts[matchedTab.id]?.running) {
+            showToast(`⚠️ CẢNH BÁO: Thẻ "${d.label}" vừa bị rút khi đang chạy chép!`);
+          } else {
+            showToast(`⏏ Đã rút ${d.isRemovable ? 'thẻ' : 'ổ'} ${d.label}.`);
+            if (tabsRef.current.length > 1) {
+              setTabs((cur) => {
+                const remain = cur.filter((x) => x.id !== matchedTab.id);
+                if (activeTabRef.current === matchedTab.id && remain.length > 0) {
+                  setActiveTabId(remain[0].id);
+                }
+                return remain.length > 0 ? remain : cur;
+              });
+            }
+          }
+        } else {
+          showToast(`⏏ ${d.isRemovable ? 'Thẻ' : 'Ổ'} ${d.label} đã được rút ra.`);
+        }
+      }
+
+      // v2.5.18: Tự động nhận thẻ nhớ cắm vào & nối tiếp nhãn Thẻ A -> Thẻ B -> Thẻ C... (loại trừ ổ đích Ổ 1 / Ổ 2)
+      const dest1Lower = (drive1Root || '').toLowerCase();
+      const dest2Lower = (drive2Root || '').toLowerCase();
+      const isDestDrive = (mp: string) => {
+        const l = mp.toLowerCase();
+        return (dest1Lower && dest1Lower.startsWith(l)) || (dest2Lower && dest2Lower.startsWith(l));
+      };
+
       for (const d of added) {
-        if (!d.isRemovable) {
+        if (!d.isRemovable || isDestDrive(d.mountPath)) {
           showToast(`🖴 Đã nhận ổ ${d.label}.`);
           continue;
         }
-        // Thẻ mới: mở vào khu vực thẻ đang xem nếu còn trống, không thì khu vực trống đầu tiên
         const sts = statusesRef.current;
-        const free = (id: string) => !sts[id]?.cardPath;
         const list = tabsRef.current;
+        // Bỏ qua nếu thẻ này đã được gắn ở 1 tab rồi
+        if (list.some((t) => (sts[t.id]?.cardPath || '').toLowerCase().startsWith(d.mountPath.toLowerCase()))) {
+          continue;
+        }
+        const free = (id: string) => !sts[id]?.cardPath;
         const target = free(activeTabRef.current) ? activeTabRef.current : list.find((t) => free(t.id))?.id;
         if (target) {
           seq += 1;
           setCardInserts((m) => ({ ...m, [target]: { path: d.mountPath, seq } }));
-          const name = list.find((t) => t.id === target)?.camFolder;
-          showToast(`💳 Đã nhận thẻ ${d.label} — đã mở ở ${name ? `thẻ ${name}` : 'khu vực thẻ'}.`);
+          const tabIdx = list.findIndex((t) => t.id === target);
+          const letter = String.fromCharCode(65 + Math.max(0, tabIdx));
+          showToast(`💳 Đã nhận thẻ ${d.label} → tự động gắn vào Thẻ ${letter}.`);
         } else {
-          showToast(`💳 Đã nhận thẻ ${d.label} — bấm "+ Thêm thẻ" để mở thẻ này.`);
+          // Tự động thêm tab mới nối tiếp Thẻ B, Thẻ C, Thẻ D...
+          const nextLetter = String.fromCharCode(65 + (list.length % 26));
+          const newId = `tab_${Date.now().toString(36)}_${nextLetter}`;
+          const newTab: CardTab = { id: newId, camFolder: `Thẻ ${nextLetter}` };
+          setTabs((cur) => [...cur, newTab]);
+          setInitialSources((m) => ({ ...m, [newId]: d.mountPath }));
+          seq += 1;
+          setCardInserts((m) => ({ ...m, [newId]: { path: d.mountPath, seq } }));
+          setActiveTabId(newId);
+          showToast(`💳 Đã nhận thêm thẻ ${d.label} → tự động mở Thẻ ${nextLetter}.`);
         }
       }
     });
@@ -220,7 +387,7 @@ export default function App() {
       }
       setCheckingDriveLinks((prev) => ({ ...prev, [tabId]: true }));
       try {
-        const res = await window.frameBackup.checkDriveFolder(target);
+        const res = await window.frameBackup.checkDriveFolder(target, selectedDriveAccountId);
         setDriveFolderChecks((prev) => ({ ...prev, [tabId]: res }));
         if (silent) return res;
         if (res.ok) showToast(`✅ Kết nối thư mục Drive "${res.folderName}" — Quyền Editor OK!`);
@@ -401,11 +568,20 @@ export default function App() {
     setDrive1Root,
     setDrive2Root,
     driveAuth,
+    driveAccounts,
+    selectedDriveAccountId,
+    setSelectedDriveAccountId,
     pickingDriveFolder,
     openDriveAuth: () => setDriveAuthModalOpen(true),
-    openDriveTransfer: () => setDriveTransferModalOpen(true),
     openDriveShare: (urlOrId: string, name?: string) => setDriveShareTarget({ open: true, urlOrId, name }),
-    openPhotoCull: (dir: string) => setPhotoCullState({ open: true, dir }),
+    openPhotoCull: (dir: string) => {
+      setPhotoCullState({ open: true, dir, driveAccountId: undefined, driveFolderId: undefined, driveFolderName: undefined, seq: Date.now() });
+      layout.setViewMode('cull');
+    },
+    openDriveCull: (accountId: string, folderId: string, folderName?: string) => {
+      setPhotoCullState({ open: true, dir: '', driveAccountId: accountId, driveFolderId: folderId, driveFolderName: folderName, seq: Date.now() });
+      layout.setViewMode('cull');
+    },
     openLutDelog: (dir: string) => setLutModalState({ open: true, dir }),
     quickDownloadDriveFile: (file: { id: string; name: string }) => {
       void (async () => {
@@ -443,6 +619,11 @@ export default function App() {
     verifiedCardRoots: verifiedCardRootsRef.current,
   };
 
+  const demoMismatchFnRef = useRef<(() => void) | null>(null);
+  const registerDemoMismatch = useCallback((fn: (() => void) | null) => {
+    demoMismatchFnRef.current = fn;
+  }, []);
+
   const sharedForTab = (tabId: string): SharedWorkspace => ({
     ...sharedBase,
     driveLink: driveLinks[tabId] ?? '',
@@ -455,6 +636,13 @@ export default function App() {
     checkDriveLink: (linkOverride, silent) => checkDriveLinkForTab(tabId, linkOverride, silent),
     pickDriveFolder: () => pickDriveFolderForTab(tabId),
     checkDriveAccess: () => checkDriveAccessForTab(tabId),
+    tabs,
+    activeTabId,
+    tabStatuses: statuses,
+    onSelectTab: setActiveTabId,
+    onAddTab: addTab,
+    onCloseTab: closeTab,
+    registerDemoMismatch,
   });
 
   const addTab = () => {
@@ -508,9 +696,11 @@ export default function App() {
   };
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#121215] text-zinc-100 overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[#09090b] text-zinc-100 overflow-hidden">
       <TopStatusBar
         sysInfo={sysInfo}
+        driveSignedIn={driveAuth.signedIn}
+        driveEmail={driveAuth.email}
         logs={activityLogs}
         unread={unread}
         onMarkRead={markRead}
@@ -523,10 +713,13 @@ export default function App() {
         }}
         onOpenHistory={() => setHistoryOpen(true)}
         onRescanDrives={loadSystemData}
-      />
-
-      <RibbonToolbar
+        remoteRunning={remoteRunning}
+        onOpenRemote={() => setRemoteModalOpen(true)}
+        onOpenStudio={() => setStudioModalOpen(true)}
         projectName={projectName}
+        onProjectNameChange={setProjectName}
+        viewMode={layout.viewMode}
+        onViewModeChange={layout.setViewMode}
         targetDate={targetDate}
         overnightMode={overnightMode}
         visibleExtCount={visibleExtensions.length}
@@ -535,7 +728,6 @@ export default function App() {
         packMode={packMode}
         postAction={postAction}
         postDelayMin={postDelayMin}
-        onProjectNameChange={setProjectName}
         onTargetDateChange={setTargetDate}
         onOvernightModeChange={setOvernightMode}
         onOpenFileFilter={() => setFileFilterOpen(true)}
@@ -543,77 +735,122 @@ export default function App() {
         onPackModeChange={setPackMode}
         onPostActionChange={setPostAction}
         onPostDelayMinChange={setPostDelayMin}
+        onLoadDemoMismatch={() => demoMismatchFnRef.current?.()}
       />
 
-      <CardTabs
-        tabs={tabs}
-        activeId={activeTabId}
-        statuses={statuses}
-        stores={storesRef.current}
-        parallelChoice={parallelChoice}
-        onParallelChoiceChange={setParallelChoice}
-        onSelect={setActiveTabId}
-        onAdd={addTab}
-        onClose={closeTab}
-      />
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        {(visitedViews.cull || layout.viewMode === 'cull') && (
+          <KeepAlivePane visible={layout.viewMode === 'cull'}>
+            <Suspense fallback={<div className="flex-1 flex items-center justify-center bg-[#09090b] text-xs text-zinc-400">Đang tải màn hình Lọc ảnh...</div>}>
+              <PhotoCullModal
+                inline
+                open
+                isActive={layout.viewMode === 'cull'}
+                initialDir={photoCullState.dir || drive1Root}
+                initialDriveTarget={
+                  photoCullState.driveFolderId
+                    ? {
+                        accountId: photoCullState.driveAccountId || selectedDriveAccountId || 'primary',
+                        folderId: photoCullState.driveFolderId,
+                        folderName: photoCullState.driveFolderName,
+                        seq: photoCullState.seq,
+                      }
+                    : undefined
+                }
+                driveAccounts={driveAccounts}
+                onClose={() => layout.setViewMode('full')}
+                onNotify={showToast}
+              />
+            </Suspense>
+          </KeepAlivePane>
+        )}
 
-      {tabs.map((t) => (
-        <CardWorkspace
-          key={t.id}
-          tab={t}
-          active={t.id === activeTabId}
-          tabCount={tabs.length}
-          shared={sharedForTab(t.id)}
-          progress={storesRef.current[t.id]}
-          initialSource={initialSources[t.id]}
-          cardInsert={cardInserts[t.id]}
-          onCamFolderChange={(value) => setTabs((prev) => prev.map((x) => (x.id === t.id ? { ...x, camFolder: value } : x)))}
-          onStatus={handleStatus}
-        />
-      ))}
+        {(visitedViews.client || layout.viewMode === 'client') && (
+          <KeepAlivePane visible={layout.viewMode === 'client'}>
+            <Suspense fallback={<div className="flex-1 flex items-center justify-center bg-[#09090b] text-xs text-zinc-400">Đang tải tab Gửi khách...</div>}>
+              <ClientLinksTab
+                isActive={layout.viewMode === 'client'}
+                defaultRootDir={drive1Root}
+                driveAccounts={driveAccounts}
+                onNotify={showToast}
+              />
+            </Suspense>
+          </KeepAlivePane>
+        )}
 
-      <GoogleDriveAuthModal
-        open={driveAuthModalOpen}
-        onClose={() => setDriveAuthModalOpen(false)}
-        authStatus={driveAuth}
-        onAuthChanged={setDriveAuth}
-        accounts={driveAccounts}
-        onAccountsChanged={setDriveAccounts}
-        onNotify={showToast}
-      />
+        <KeepAlivePane visible={layout.viewMode !== 'client' && layout.viewMode !== 'cull'}>
+          {tabs.map((t) => (
+            <CardWorkspace
+              key={t.id}
+              tab={t}
+              active={t.id === activeTabId && layout.viewMode !== 'client' && layout.viewMode !== 'cull'}
+              tabCount={tabs.length}
+              shared={sharedForTab(t.id)}
+              progress={storesRef.current[t.id]}
+              initialSource={initialSources[t.id]}
+              cardInsert={cardInserts[t.id]}
+              onCamFolderChange={(value) => setTabs((prev) => prev.map((x) => (x.id === t.id ? { ...x, camFolder: value } : x)))}
+              onStatus={handleStatus}
+            />
+          ))}
+        </KeepAlivePane>
+      </div>
 
-      <DriveTransferModal
-        open={driveTransferModalOpen}
-        onClose={() => setDriveTransferModalOpen(false)}
-        accounts={driveAccounts}
-        defaultDestLink={activeDriveLink}
-        onOpenAuth={() => setDriveAuthModalOpen(true)}
-        onOpenShare={(urlOrId, name) => setDriveShareTarget({ open: true, urlOrId, name })}
-        onNotify={showToast}
-      />
+      <Suspense fallback={null}>
+        {driveAuthModalOpen && (
+          <GoogleDriveAuthModal
+            open={driveAuthModalOpen}
+            onClose={() => setDriveAuthModalOpen(false)}
+            authStatus={driveAuth}
+            onAuthChanged={setDriveAuth}
+            accounts={driveAccounts}
+            onAccountsChanged={setDriveAccounts}
+            onNotify={showToast}
+          />
+        )}
 
-      <DriveShareModal
-        open={driveShareTarget.open}
-        onClose={() => setDriveShareTarget((prev) => ({ ...prev, open: false }))}
-        initialUrlOrId={driveShareTarget.urlOrId}
-        initialName={driveShareTarget.name}
-        accounts={driveAccounts}
-        onNotify={showToast}
-      />
+        {driveShareTarget.open && (
+          <DriveShareModal
+            open={driveShareTarget.open}
+            onClose={() => setDriveShareTarget((prev) => ({ ...prev, open: false }))}
+            initialUrlOrId={driveShareTarget.urlOrId}
+            initialName={driveShareTarget.name}
+            accounts={driveAccounts}
+            onNotify={showToast}
+          />
+        )}
 
-      <PhotoCullModal
-        open={photoCullState.open}
-        initialDir={photoCullState.dir || drive1Root}
-        onClose={() => setPhotoCullState((prev) => ({ ...prev, open: false }))}
-        onNotify={showToast}
-      />
+        {lutModalState.open && (
+          <LutDelogModal
+            open={lutModalState.open}
+            initialDir={lutModalState.dir || drive1Root}
+            onClose={() => setLutModalState((prev) => ({ ...prev, open: false }))}
+            onNotify={showToast}
+          />
+        )}
 
-      <LutDelogModal
-        open={lutModalState.open}
-        initialDir={lutModalState.dir || drive1Root}
-        onClose={() => setLutModalState((prev) => ({ ...prev, open: false }))}
-        onNotify={showToast}
-      />
+        {remoteModalOpen && (
+          <RemoteControlModal
+            open={remoteModalOpen}
+            defaultRootDir={drive1Root}
+            onClose={() => setRemoteModalOpen(false)}
+            onStatusChange={setRemoteRunning}
+            onOpenClientTab={() => layout.setViewMode('client')}
+            onNotify={showToast}
+          />
+        )}
+
+        {studioModalOpen && (
+          <StudioManagerModal
+            open={studioModalOpen}
+            drives={drives}
+            defaultDrive1Path={drive1Root}
+            currentShowName={projectName}
+            onClose={() => setStudioModalOpen(false)}
+            onNotify={showToast}
+          />
+        )}
+      </Suspense>
 
       <FileFilterModal
         open={fileFilterOpen}

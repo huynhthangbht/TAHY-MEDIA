@@ -1,15 +1,16 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { mapWithConcurrency } from '../lib/concurrency';
 import { execFileAsync, runPowerShell } from '../lib/exec';
+import { normalizePathKey } from '../lib/fsUtils';
+import { classifyMediaType } from '../shared/mediaExtensions';
 import type { DateSource, DriveInfo, FileEntry } from '../shared/types';
 import { hasEmbeddedShotDate } from './metadataService';
 import { cachedShotDate, readShotDateCached } from './shotDateCache';
+import { checkMediaHealth } from './cardHealthService';
+import { readXmpSidecar } from './cullingService';
 
 export type { DriveInfo, FileEntry } from '../shared/types';
-
-const VIDEO_EXTS = new Set(['.mp4', '.mov', '.mxf', '.mkv', '.avi', '.mts', '.m2ts', '.braw', '.r3d']);
-const PHOTO_EXTS = new Set(['.jpg', '.jpeg', '.png', '.heic', '.webp', '.tif', '.tiff']);
-const RAW_EXTS = new Set(['.arw', '.cr2', '.cr3', '.nef', '.raf', '.dng', '.orf', '.rw2', '.pef']);
 
 export function isIgnoredSystemName(name: string): boolean {
   return (
@@ -25,40 +26,6 @@ export function isIgnoredSystemName(name: string): boolean {
     name === '.Trashes' ||
     name === '.fseventsd'
   );
-}
-
-function classifyFile(fileName: string, isDirectory: boolean): { mediaType: FileEntry['mediaType']; extension: string } {
-  if (isDirectory) return { mediaType: 'folder', extension: '' };
-  const ext = path.extname(fileName).toLowerCase();
-  if (VIDEO_EXTS.has(ext)) return { mediaType: 'video', extension: ext };
-  if (RAW_EXTS.has(ext)) return { mediaType: 'raw', extension: ext };
-  if (PHOTO_EXTS.has(ext)) return { mediaType: 'photo', extension: ext };
-  return { mediaType: 'other', extension: ext };
-}
-
-/**
- * Runs async tasks with bounded concurrency so scanning thousands of RAW/video files
- * is fast without exhausting OS file descriptors (EMFILE).
- */
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  concurrency: number,
-  worker: (item: T) => Promise<R | null>
-): Promise<R[]> {
-  const results: R[] = [];
-  let cursor = 0;
-
-  async function runWorker() {
-    while (cursor < items.length) {
-      const idx = cursor++;
-      const out = await worker(items[idx]);
-      if (out !== null) results.push(out);
-    }
-  }
-
-  const count = Math.min(concurrency, Math.max(1, items.length));
-  await Promise.all(Array.from({ length: count }, () => runWorker()));
-  return results;
 }
 
 export async function listSystemDrives(): Promise<DriveInfo[]> {
@@ -114,24 +81,42 @@ async function listPosixDrives(): Promise<DriveInfo[]> {
     const drives: DriveInfo[] = [];
 
     for (const line of lines) {
-      const parts = line.trim().split(/\s+/);
-      if (parts.length < 6) continue;
-      const totalBytes = (Number(parts[1]) || 0) * 1024;
-      const availBytes = (Number(parts[3]) || 0) * 1024;
-      const mountPath = parts.slice(5).join(' ');
+      // Giữ nguyên khoảng trắng liên tiếp trong tên volume trên macOS (vd. /Volumes/My  Drive)
+      const m = /^\S+\s+(\d+)\s+\d+\s+(\d+)\s+\S+\s+(.*)$/.exec(line.trim());
+      if (!m) continue;
+      const totalBytes = (Number(m[1]) || 0) * 1024;
+      const availBytes = (Number(m[2]) || 0) * 1024;
+      const mountPath = m[3];
 
       const isRoot = mountPath === '/';
       const isVolume = mountPath.startsWith('/Volumes/');
       if (!isRoot && !isVolume) continue;
 
       const label = isRoot ? 'Macintosh HD (/)' : path.basename(mountPath);
-      const usedPercent = totalBytes > 0 ? Math.round(((totalBytes - availBytes) / totalBytes) * 100) : 0;
+      // v2.1.1: Đo dung lượng trống live thực tế bằng fs.statfs (chính xác hơn cho macOS APFS & exFAT sau khi dọn ổ)
+      let liveFreeBytes = availBytes;
+      let liveTotalBytes = totalBytes;
+      try {
+        const st = await fs.statfs(mountPath);
+        const bsize = Number(st.bsize) || 4096;
+        const statfsAvail = Number(st.bavail) * bsize;
+        const statfsTotal = Number(st.blocks) * bsize;
+        if (Number.isFinite(statfsAvail) && statfsAvail > 0) {
+          liveFreeBytes = Math.max(availBytes, statfsAvail);
+        }
+        if (Number.isFinite(statfsTotal) && statfsTotal > 0) {
+          liveTotalBytes = statfsTotal;
+        }
+      } catch {
+        // fallback df
+      }
+      const usedPercent = liveTotalBytes > 0 ? Math.round(((liveTotalBytes - liveFreeBytes) / liveTotalBytes) * 100) : 0;
       drives.push({
         id: mountPath,
         label,
         mountPath,
-        totalBytes,
-        freeBytes: availBytes,
+        totalBytes: liveTotalBytes,
+        freeBytes: liveFreeBytes,
         usedPercent,
         isRemovable: isVolume,
       });
@@ -168,8 +153,9 @@ export async function listDirectoryEntries(dirPath: string, readMetadata: Metada
       try {
         const stat = await fs.stat(fullPath);
         const isDir = stat.isDirectory();
-        const { mediaType, extension } = classifyFile(dirent.name, isDir);
+        const { mediaType, extension } = classifyMediaType(dirent.name, isDir);
         const meta = isDir ? { shotTimeMs: stat.mtimeMs, dateSource: 'mtime' as DateSource } : await shotDateFor(fullPath, stat, readMetadata);
+        const health = isDir ? { isCorrupt: false } : await checkMediaHealth(fullPath, stat.size);
 
         return {
           name: dirent.name,
@@ -182,11 +168,35 @@ export async function listDirectoryEntries(dirPath: string, readMetadata: Metada
           dateSource: meta.dateSource,
           mediaType,
           extension,
+          ...(health.isCorrupt ? { isCorrupt: true, corruptReason: health.corruptReason } : {}),
         };
       } catch {
         return null;
       }
     });
+
+    // v1.3.0: Đọc nhanh Rating & Label Lightroom từ các file .xmp cùng tên gốc trong thư mục
+    const xmpByStem = new Map<string, string>();
+    for (const e of entries) {
+      if (!e.isDirectory && e.extension.toLowerCase() === '.xmp') {
+        const stem = path.basename(e.name, path.extname(e.name)).toLowerCase();
+        xmpByStem.set(stem, e.fullPath);
+      }
+    }
+    if (xmpByStem.size > 0) {
+      await mapWithConcurrency(
+        entries.filter((e) => !e.isDirectory && e.extension.toLowerCase() !== '.xmp'),
+        12,
+        async (e) => {
+          const stem = path.basename(e.name, path.extname(e.name)).toLowerCase();
+          const xmpPath = xmpByStem.get(stem);
+          if (!xmpPath) return;
+          const xmp = await readXmpSidecar(xmpPath);
+          if (xmp.rating !== undefined && xmp.rating > 0) e.xmpRating = xmp.rating;
+          if (xmp.label) e.xmpLabel = xmp.label;
+        }
+      );
+    }
 
     return entries.sort((a, b) => {
       if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1;
@@ -294,8 +304,9 @@ export async function scanFilesRecursive(
   const entries = await mapWithConcurrency(discoveredFiles, 12, async (item): Promise<FileEntry | null> => {
     try {
       const stat = await fs.stat(item.fullPath);
-      const { mediaType, extension } = classifyFile(item.name, false);
+      const { mediaType, extension } = classifyMediaType(item.name, false);
       const meta = await shotDateFor(item.fullPath, stat, readMetadata);
+      const health = !throwOnLimit ? await checkMediaHealth(item.fullPath, stat.size) : { isCorrupt: false };
 
       return {
         name: item.name,
@@ -308,6 +319,7 @@ export async function scanFilesRecursive(
         dateSource: meta.dateSource,
         mediaType,
         extension,
+        ...(health.isCorrupt ? { isCorrupt: true, corruptReason: health.corruptReason } : {}),
       };
     } catch {
       return null;
@@ -331,7 +343,7 @@ export async function scanSelectedFiles(
   const uniqueInputs: string[] = [];
   for (const raw of selectedPaths) {
     const resolved = path.resolve(raw);
-    const key = resolved.toLowerCase();
+    const key = normalizePathKey(resolved);
     if (!seenInputs.has(key)) {
       seenInputs.add(key);
       uniqueInputs.push(resolved);
@@ -349,7 +361,7 @@ export async function scanSelectedFiles(
     if (stat.isDirectory()) {
       const subEntries = await scanFilesRecursive(target, readMetadata, options);
       for (const entry of subEntries) {
-        const key = path.resolve(entry.fullPath).toLowerCase();
+        const key = normalizePathKey(entry.fullPath);
         if (!byFullPath.has(key)) {
           byFullPath.set(key, {
             ...entry,
@@ -360,9 +372,9 @@ export async function scanSelectedFiles(
     } else if (stat.isFile()) {
       const name = path.basename(target);
       if (isIgnoredSystemName(name)) continue;
-      const key = target.toLowerCase();
+      const key = normalizePathKey(target);
       if (byFullPath.has(key)) continue;
-      const { mediaType, extension } = classifyFile(name, false);
+      const { mediaType, extension } = classifyMediaType(name, false);
       const meta = await shotDateFor(target, stat, readMetadata);
       byFullPath.set(key, {
         name,

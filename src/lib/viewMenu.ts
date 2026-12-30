@@ -1,16 +1,17 @@
 import type { ContextMenuItem } from '../components/layout/ContextMenu';
-import type { SortState, ViewPrefs } from '../hooks/useFilePane';
+import type { PaneMode, SortState, ViewPrefs } from '../hooks/useFilePane';
 
 export const LARGE_ICON = 192;
 export const MEDIUM_ICON = 128;
 
-/** Menu "View" kiểu Explorer: bố cục, sắp xếp, hiện / ẩn. */
+/** Menu "View" kiểu Explorer: chế độ Cây/Phẳng, bố cục, sắp xếp, hiện / ẩn. */
 export function buildViewMenu(
   view: ViewPrefs,
   setView: (patch: Partial<ViewPrefs>) => void,
   sort: SortState,
   setSort: (s: SortState) => void,
-  camera?: { list: Array<[string, number]>; active: string; set: (m: string) => void; loading: boolean }
+  camera?: { list: Array<[string, number]>; active: string; set: (m: string) => void; loading: boolean },
+  paneMode?: { mode: PaneMode; setMode: (m: PaneMode) => void }
 ): ContextMenuItem[] {
   const icons = view.layout === 'icons';
   const sortItem = (label: string, key: SortState['key']): ContextMenuItem => ({
@@ -19,7 +20,14 @@ export function buildViewMenu(
     onSelect: () => setSort(sort.key === key ? { key, asc: !sort.asc } : { key, asc: key === 'name' }),
   });
   return [
-    { label: 'Layout', heading: true, onSelect: () => {} },
+    ...(paneMode
+      ? [
+          { label: 'Chế độ duyệt', heading: true, onSelect: () => {} },
+          { label: 'Cây thư mục (Tree)', checked: paneMode.mode === 'tree', onSelect: () => paneMode.setMode('tree') },
+          { label: 'Phẳng (Flat – gom thư mục con)', checked: paneMode.mode === 'flat', onSelect: () => paneMode.setMode('flat') },
+        ]
+      : []),
+    { label: 'Layout', heading: true, separatorBefore: Boolean(paneMode), onSelect: () => {} },
     { label: 'Large icons', checked: icons && view.iconSize >= 160, onSelect: () => setView({ layout: 'icons', iconSize: LARGE_ICON }) },
     { label: 'Medium icons', checked: icons && view.iconSize < 160, onSelect: () => setView({ layout: 'icons', iconSize: MEDIUM_ICON }) },
     { label: 'Tiles', checked: view.layout === 'tiles', onSelect: () => setView({ layout: 'tiles' }) },

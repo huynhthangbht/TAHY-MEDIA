@@ -2,16 +2,16 @@ import { ArrowRight } from 'lucide-react';
 
 const COPY_TONE = {
   blue: {
-    rail: 'group-hover:bg-blue-500/60',
-    button: 'bg-blue-600 hover:bg-blue-500 shadow-blue-950/60',
+    rail: 'group-hover:bg-orange-500/60',
+    button: 'bg-[#F05A1A]/15 hover:bg-[#F05A1A] border border-[#F05A1A]/60 text-orange-400 hover:text-white shadow-orange-950/50',
   },
   emerald: {
-    rail: 'group-hover:bg-emerald-500/60',
-    button: 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-950/60',
+    rail: 'group-hover:bg-orange-500/50',
+    button: 'bg-[#18181c] hover:bg-[#232329] border border-white/[0.1] text-white shadow-black/60',
   },
   purple: {
-    rail: 'group-hover:bg-purple-500/60',
-    button: 'bg-purple-600 hover:bg-purple-500 shadow-purple-950/60',
+    rail: 'group-hover:bg-orange-500/60',
+    button: 'bg-[#F05A1A] hover:bg-orange-500 text-white shadow-orange-950/60',
   },
 } as const;
 
@@ -19,11 +19,8 @@ interface CopyArrowSplitterProps {
   tone: keyof typeof COPY_TONE;
   title: string;
   buttonTitle: string;
-  /** Chữ dọc trên nút, vd. "Chép sang Ổ 1". */
   label: string;
-  /** Dòng số lượng, vd. "128 file +12 XML". */
   detail?: string;
-  /** Dòng phụ, vd. dung lượng. */
   sub?: string;
   disabled: boolean;
   onResizeStart: (e: React.MouseEvent) => void;
@@ -31,16 +28,16 @@ interface CopyArrowSplitterProps {
   onCopy: () => void;
 }
 
-/** Thanh kéo đổi độ rộng giữa 2 cột, kèm nút dọc lớn "Chép sang ..." (số file + dung lượng). */
+/** Thanh kéo đổi độ rộng giữa 2 cột (đã thu hẹp để tăng không gian danh sách file). */
 export function CopyArrowSplitter({ tone, title, buttonTitle, label, detail, sub, disabled, onResizeStart, onReset, onCopy }: CopyArrowSplitterProps) {
   const c = COPY_TONE[tone];
-  const rail = <div className={`w-1 flex-1 max-h-24 min-h-3 rounded-full bg-[#2e2e38] ${c.rail} transition`} />;
+  const rail = <div className={`w-0.5 flex-1 max-h-24 min-h-3 rounded-full bg-white/[0.08] ${c.rail} transition`} />;
   return (
     <div
       onMouseDown={onResizeStart}
       onDoubleClick={onReset}
       title={title}
-      className="w-11 cursor-col-resize flex flex-col items-center justify-center gap-2 shrink-0 group select-none py-2"
+      className="w-8 cursor-col-resize flex flex-col items-center justify-center gap-1.5 shrink-0 group select-none py-1.5"
     >
       {rail}
       <button
@@ -51,14 +48,14 @@ export function CopyArrowSplitter({ tone, title, buttonTitle, label, detail, sub
         onClick={onCopy}
         title={buttonTitle}
         data-copy-button={tone}
-        className={`w-9 py-2.5 rounded-lg ${c.button} disabled:opacity-35 disabled:cursor-not-allowed text-white flex flex-col items-center gap-2 shadow-lg cursor-pointer transition`}
+        className={`w-7 py-2 rounded-lg ${c.button} disabled:opacity-35 disabled:cursor-not-allowed flex flex-col items-center gap-1.5 shadow-lg cursor-pointer transition`}
       >
-        <ArrowRight className="w-4 h-4 shrink-0" />
-        <span className="[writing-mode:vertical-rl] rotate-180 text-[11.5px] font-bold whitespace-nowrap tracking-wide">{label}</span>
+        <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+        <span className="[writing-mode:vertical-rl] rotate-180 text-[10.5px] font-bold whitespace-nowrap tracking-wide">{label}</span>
         {detail && (
-          <span className="[writing-mode:vertical-rl] rotate-180 text-[10px] font-semibold whitespace-nowrap text-white/85">{detail}</span>
+          <span className="[writing-mode:vertical-rl] rotate-180 text-[9.5px] font-semibold whitespace-nowrap text-white/85">{detail}</span>
         )}
-        {sub && <span className="[writing-mode:vertical-rl] rotate-180 text-[10px] whitespace-nowrap text-white/70 max-h-28 truncate">{sub}</span>}
+        {sub && <span className="[writing-mode:vertical-rl] rotate-180 text-[9px] whitespace-nowrap text-white/70 max-h-24 truncate">{sub}</span>}
       </button>
       {rail}
     </div>
@@ -72,9 +69,9 @@ export function BottomPanelSplitter({ onResizeStart, onReset }: { onResizeStart:
       onMouseDown={onResizeStart}
       onDoubleClick={onReset}
       title="Kéo lên/xuống để chỉnh độ cao khung tiến trình & Live Log • Double-click để mặc định"
-      className="h-2.5 bg-[#121215] border-t border-[#2b2b34] cursor-row-resize flex items-center justify-center shrink-0 group select-none hover:bg-blue-500/15 transition"
+      className="h-2 bg-[#09090b] border-t border-white/[0.08] cursor-row-resize flex items-center justify-center shrink-0 group select-none hover:bg-orange-500/15 transition"
     >
-      <div className="w-16 h-1 rounded-full bg-[#3e3e4b] group-hover:bg-blue-400 transition" />
+      <div className="w-16 h-1 rounded-full bg-white/[0.15] group-hover:bg-[#F05A1A] transition" />
     </div>
   );
 }

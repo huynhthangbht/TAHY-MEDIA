@@ -171,7 +171,7 @@ export function GoogleDriveAuthModal({
       <div className="bg-[#1e1e24] border border-[#3e3e4b] rounded-xl w-[820px] max-w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl">
         <div className="px-5 py-4 border-b border-[#2b2b34] flex items-center justify-between">
           <div className="flex items-center gap-2 font-bold text-lg text-zinc-100">
-            <Cloud className="w-5 h-5 text-purple-400" />
+            <Cloud className="w-5 h-5 text-orange-400" />
             Tài khoản Google Drive ({list.filter((a) => a.signedIn).length}/{list.length} đang kết nối)
           </div>
           <button
@@ -250,7 +250,7 @@ export function GoogleDriveAuthModal({
                         </span>
                       )}
                       {isPrimary && (
-                        <span className="px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 text-[10px] font-semibold shrink-0">
+                        <span className="px-1.5 py-0.5 rounded bg-orange-500/20 text-orange-200 text-[10px] font-semibold shrink-0">
                           Mặc định Cột 4
                         </span>
                       )}
@@ -312,7 +312,7 @@ export function GoogleDriveAuthModal({
                     </div>
                   ) : isWaiting ? (
                     <div className="flex items-center justify-between gap-2 py-1 text-[12px]">
-                      <div className="flex items-center gap-2 text-purple-200">
+                      <div className="flex items-center gap-2 text-orange-200">
                         <Loader2 className="w-4 h-4 animate-spin" />
                         Đang chờ đăng nhập {label} trên {selectedBrowser.name}...
                       </div>
@@ -326,7 +326,7 @@ export function GoogleDriveAuthModal({
                   ) : (
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="flex items-center gap-1.5 text-[11.5px] flex-1 min-w-[240px]">
-                        <ShieldCheck className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                        <ShieldCheck className="w-3.5 h-3.5 text-orange-400 shrink-0" />
                         <select
                           value={reqScope}
                           onChange={(e) => setScopeFor(id, e.target.value as DriveAuthScope)}
@@ -339,7 +339,7 @@ export function GoogleDriveAuthModal({
                       <button
                         disabled={busy || noClient}
                         onClick={() => void handleSignIn(id, label, reqScope)}
-                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded bg-purple-600 hover:bg-purple-500 disabled:opacity-40 text-white font-bold text-[12px]"
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-white font-bold text-[12px]"
                       >
                         <LogIn className="w-3.5 h-3.5" /> Đăng nhập {label}
                       </button>

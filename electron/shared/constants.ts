@@ -4,4 +4,4 @@
 export const CANCELLED = 'CANCELLED';
 
 /** Tên Show mặc định khi tên người dùng nhập bị rỗng sau khi lọc ký tự. */
-export const DEFAULT_SHOW_NAME = 'FrameBackup_Show';
+export const DEFAULT_SHOW_NAME = 'TAHY_MEDIA_Show';

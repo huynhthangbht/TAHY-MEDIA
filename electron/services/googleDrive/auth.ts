@@ -1,6 +1,12 @@
+import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
+import https from 'node:https';
 import { google, type Auth } from 'googleapis';
+
+// v2.1.1: Bật HTTPS Keep-Alive Connection Pooling (maxSockets: 16) để tái sử dụng kết nối TLS với googleapis.com
+Object.assign(https.globalAgent, { keepAlive: true, maxSockets: 16, maxFreeSockets: 16 });
+import { readSecretJson, writeSecretJson } from '../../lib/secretStorage';
 import type { DriveAccountId, DriveAuthScope, DriveAuthStatus } from '../../shared/types';
 import {
   clearAccountScope,
@@ -29,12 +35,8 @@ export async function getAuthorizedOAuthClient(accountId: DriveAccountId = 'prim
   if (!clientCfg) return null;
 
   const tokenPath = getTokenPath(accountId);
-  let tokenJson: Auth.Credentials;
-  try {
-    tokenJson = JSON.parse(await fsp.readFile(tokenPath, 'utf8'));
-  } catch {
-    return null;
-  }
+  let tokenJson = await readSecretJson<Auth.Credentials>(tokenPath);
+  if (!tokenJson) return null;
 
   const oauth2 = new google.auth.OAuth2(clientCfg.client_id, clientCfg.client_secret, 'http://127.0.0.1');
   oauth2.setCredentials(tokenJson);
@@ -42,7 +44,7 @@ export async function getAuthorizedOAuthClient(accountId: DriveAccountId = 'prim
   oauth2.on('tokens', (newTokens) => {
     const merged = { ...tokenJson, ...newTokens };
     tokenJson = merged;
-    void fsp.writeFile(tokenPath, JSON.stringify(merged, null, 2), 'utf8').catch(() => {});
+    void writeSecretJson(tokenPath, merged).catch(() => {});
   });
 
   return oauth2;
@@ -127,8 +129,9 @@ export async function signInGoogleDrive(
   const scope: DriveAuthScope = requestedScope === 'drive' ? 'drive' : 'drive.file';
   cancelPendingSignIn?.();
 
-  // PKCE: mã đăng nhập chỉ đổi được token bởi đúng phiên app này
+  // PKCE + state chống CSRF cho OAuth loopback callback
   const pkce = await new google.auth.OAuth2(clientCfg.client_id).generateCodeVerifierAsync();
+  const oauthState = crypto.randomBytes(16).toString('hex');
 
   return new Promise<DriveAuthStatus>((resolve) => {
     let finished = false;
@@ -152,6 +155,17 @@ export async function signInGoogleDrive(
         }
         const code = reqUrl.searchParams.get('code');
         const errParam = reqUrl.searchParams.get('error');
+        const returnedState = reqUrl.searchParams.get('state');
+        if (returnedState !== oauthState) {
+          res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Invalid OAuth state');
+          done({
+            hasCredentials: true,
+            signedIn: false,
+            error: 'Mã xác thực OAuth (state) không hợp lệ — vui lòng thử đăng nhập lại.',
+          });
+          return;
+        }
         if (errParam || !code) {
           res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
           res.end('<h2>Đăng nhập bị hủy hoặc lỗi. Anh có thể đóng tab này.</h2>');
@@ -181,15 +195,15 @@ export async function signInGoogleDrive(
             : scope;
 
         await fsp.mkdir(getUserDataDir(), { recursive: true });
-        await fsp.writeFile(getTokenPath(accountId), JSON.stringify(tokens, null, 2), 'utf8');
+        await writeSecretJson(getTokenPath(accountId), tokens);
         await writeAccountScope(accountId, actualScope);
 
-        const label = accountId === 'secondary' ? 'Tài khoản 2 (Phụ)' : 'Tài khoản 1 (Chính)';
+        const label = await getAccountLabel(accountId);
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(
           '<div style="font-family:sans-serif;text-align:center;padding:40px;background:#121215;color:#f4f4f5;height:100vh;">' +
-            `<h2 style="color:#10b981;">✅ Kết nối Google Drive (${label}) thành công!</h2>` +
-            '<p>Anh có thể đóng tab trình duyệt này và quay lại ứng dụng TAHY Media.</p></div>'
+            `<h2 style="color:#10b981;">✅ Kết nối Google Drive (${label.replace(/[<>&"]/g, '')}) thành công!</h2>` +
+            '<p>Anh có thể đóng tab trình duyệt này và quay lại ứng dụng TAHY MEDIA.</p></div>'
         );
 
         const status = await getDriveAuthStatus(accountId);
@@ -223,6 +237,7 @@ export async function signInGoogleDrive(
         access_type: 'offline',
         prompt: 'consent select_account',
         scope: scopeUrls(scope),
+        state: oauthState,
         code_challenge_method: 'S256' as Auth.CodeChallengeMethod,
         code_challenge: pkce.codeChallenge,
       });
@@ -248,4 +263,27 @@ export async function signOutGoogleDrive(accountId: DriveAccountId = 'primary'):
 export async function listAllDriveAuthStatuses(): Promise<DriveAuthStatus[]> {
   const profiles = await listDriveAccountProfiles();
   return Promise.all(profiles.map((p) => getDriveAuthStatus(p.id)));
+}
+
+/** Xuất OAuth client_id, client_secret và refresh_token của các tài khoản Drive đã đăng nhập để đồng bộ lên Cloudflare KV (Cloud 24/7). */
+export async function exportDriveOAuthForCloud(): Promise<{
+  clientId: string;
+  clientSecret: string;
+  accounts: Record<string, string>;
+} | null> {
+  const active = await readActiveClient();
+  if (!active?.client?.client_id || !active?.client?.client_secret) return null;
+  const profiles = await listDriveAccountProfiles();
+  const accounts: Record<string, string> = {};
+  for (const p of profiles) {
+    const tok = await readSecretJson<Auth.Credentials>(getTokenPath(p.id));
+    if (tok?.refresh_token) {
+      accounts[p.id] = tok.refresh_token;
+    }
+  }
+  return {
+    clientId: active.client.client_id,
+    clientSecret: active.client.client_secret,
+    accounts,
+  };
 }

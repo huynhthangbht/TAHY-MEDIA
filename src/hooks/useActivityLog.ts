@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ActivityLogEntry } from '../components/PipelineBar';
 import { formatNowClock } from '../lib/time';
 
@@ -33,6 +33,14 @@ export function useActivityLog() {
   const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [unread, setUnread] = useState(0);
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const t of timers.values()) clearTimeout(t);
+      timers.clear();
+    };
+  }, []);
 
   const pushLog = useCallback((text: string, level: ActivityLogEntry['level'] = 'info') => {
     setActivityLogs((prev) => [{ id: ++idRef.current, time: formatNowClock(), text, level }, ...prev.slice(0, MAX_LOGS - 1)]);
